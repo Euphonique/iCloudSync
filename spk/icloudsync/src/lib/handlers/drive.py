@@ -270,8 +270,9 @@ def _list(account_id, account, parent):
                     state = "synced"
                 else:
                     state = "pending" if parent_on else "off"
-                files.append({"name": full_name(it), "size": it.get("size") or 0,
-                              "modified": it.get("dateModified", ""), "state": state})
+                files.append({"id": it["docwsid"], "zone": it.get("zone"), "name": full_name(it),
+                              "size": it.get("size") or 0, "modified": it.get("dateModified", ""),
+                              "state": state})
     finally:
         m.close()
     _app_folder_contents(drive, folders)
@@ -305,3 +306,120 @@ def _start(account_id, account, full):
         progress.save()
         return _err(500, str(e))
     return {"success": True, "data": {}}
+
+
+# --- downloads to the browser (raw responses, called by api.cgi) ---
+
+def _plain(status, text):
+    sys.stdout.write("Status: %s\r\nContent-Type: text/plain\r\n\r\n%s\n" % (status, text))
+    sys.stdout.flush()
+
+
+def _disposition(name):
+    """attachment header with an ASCII fallback and the UTF-8 name."""
+    from urllib.parse import quote
+    ascii_name = name.encode("ascii", "replace").decode("ascii").replace('"', "_").replace("?", "_")
+    return "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (ascii_name, quote(name, safe=""))
+
+
+def _session_drive(account_id):
+    import icloud_client
+    from drive_client import DriveClient
+    account = config_manager.get_account(account_id)
+    if not account:
+        return None
+    client = icloud_client.get_client(account_id, account["apple_id"])
+    if not client.restore_session():
+        return None
+    return DriveClient(client.api)
+
+
+def _clean_name(name):
+    name = (name or "").replace("/", "_").replace("\\", "_").replace("\x00", "").strip()
+    return name or "file"
+
+
+def stream_file(params):
+    """method=drive_file: one iCloud Drive file as browser download, streamed
+    from Apple (no copy on the NAS, so multi-GB files work)."""
+    import requests
+    account_id = params.getvalue("account_id", "").strip()
+    item = {"docwsid": params.getvalue("id", "").strip(), "zone": params.getvalue("zone", "").strip() or None}
+    name = _clean_name(params.getvalue("name", ""))
+    drive = _session_drive(account_id) if item["docwsid"] else None
+    if not drive:
+        return _plain("403 Forbidden", "Not available")
+    try:
+        url, package = drive.download_url(item)
+        r = requests.get(url, stream=True, timeout=(15, 120))
+        r.raise_for_status()
+    except Exception as e:
+        return _plain("502 Bad Gateway", "Download failed: %s" % e)
+    out = sys.stdout.buffer
+    out.write(b"Content-Type: application/octet-stream\r\n")
+    if r.headers.get("Content-Length") and not package:
+        out.write(("Content-Length: %s\r\n" % r.headers["Content-Length"]).encode())
+    # iWork documents arrive as ZIP — which is the .pages/.numbers file itself
+    out.write(("Content-Disposition: %s\r\n\r\n" % _disposition(name)).encode())
+    for chunk in r.iter_content(chunk_size=1024 * 1024):
+        if chunk:
+            out.write(chunk)
+    out.flush()
+
+
+def stream_zip(params):
+    """method=drive_zip (form POST): several files as one ZIP, written while
+    it is sent — neither the NAS nor the browser holds it in memory. Files
+    that fail are listed in _errors.txt at the end of the archive."""
+    import zipfile
+    import requests
+    account_id = params.getvalue("account_id", "").strip()
+    try:
+        items = json.loads(params.getvalue("items", "") or "[]")[:1000]
+    except ValueError:
+        items = []
+    items = [it for it in items if isinstance(it, dict) and it.get("id")]
+    drive = _session_drive(account_id) if items else None
+    if not drive:
+        return _plain("400 Bad Request", "No files")
+    zipname = _clean_name(params.getvalue("zipname", "") or "iCloud Drive.zip")
+    out = sys.stdout.buffer
+    out.write(b"Content-Type: application/zip\r\n")
+    out.write(("Content-Disposition: %s\r\n\r\n" % _disposition(zipname)).encode())
+    out.flush()
+    used, failed = set(), []
+    # An unseekable output makes zipfile write data descriptors: streaming
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED, allowZip64=True) as zf:
+        for it in items:
+            name = _clean_name(it.get("name"))
+            base, ext = os.path.splitext(name)
+            n = 2
+            while name in used:
+                name = "%s (%d)%s" % (base, n, ext)
+                n += 1
+            used.add(name)
+            try:
+                url, _package = drive.download_url({"docwsid": it["id"], "zone": it.get("zone")})
+                r = requests.get(url, stream=True, timeout=(15, 120))
+                r.raise_for_status()
+                # The iCloud modification date instead of 1980-01-01
+                info = zipfile.ZipInfo(name, date_time=_zip_time(it.get("modified")))
+                with zf.open(info, "w", force_zip64=True) as dst:
+                    for chunk in r.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            dst.write(chunk)
+            except Exception as e:
+                failed.append("%s: %s" % (name, e))
+        if failed:
+            zf.writestr("_errors.txt", "\n".join(failed) + "\n")
+    out.flush()
+
+
+def _zip_time(iso):
+    """drivews date "2026-12-19T13:56:10Z" -> local time tuple for ZipInfo."""
+    import time
+    from drive_engine import _iso_ts
+    ts = _iso_ts(iso)
+    if ts < 315532800:  # ZIP cannot hold dates before 1980
+        ts = time.time()
+    return time.localtime(ts)[:6]

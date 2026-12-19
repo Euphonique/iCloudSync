@@ -352,6 +352,9 @@ btn_delete_local	=	"Na upload verwijderen"
 last_deleted	=	"{0} lokale kopie(ën) na upload verwijderd"
 
 [drive]
+menu_download	=	"Downloaden"
+menu_download_zip	=	"{0} bestanden als ZIP downloaden"
+menu_select_all	=	"Alles selecteren"
 label_next_check	=	"Volgende controle:"
 warn_issues	=	"{0} mislukt, {1} conflict(en) — zie het logboek"
 tab_folders	=	"Mappen"

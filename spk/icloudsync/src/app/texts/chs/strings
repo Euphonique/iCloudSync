@@ -349,6 +349,9 @@ btn_delete_local	=	"上传后删除"
 last_deleted	=	"上传后已删除 {0} 个本地副本"
 
 [drive]
+menu_download	=	"下载"
+menu_download_zip	=	"将 {0} 个文件下载为 ZIP"
+menu_select_all	=	"全选"
 label_next_check	=	"下次检查："
 warn_issues	=	"{0} 个失败，{1} 个冲突——请查看日志"
 tab_folders	=	"文件夹"

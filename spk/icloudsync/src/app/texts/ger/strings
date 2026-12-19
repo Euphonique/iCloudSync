@@ -349,6 +349,9 @@ btn_delete_local	=	"Nach Upload löschen"
 last_deleted	=	"{0} lokale Kopie(n) nach dem Upload gelöscht"
 
 [drive]
+menu_download	=	"Herunterladen"
+menu_download_zip	=	"{0} Dateien als ZIP herunterladen"
+menu_select_all	=	"Alle auswählen"
 label_next_check	=	"Nächste Prüfung:"
 warn_issues	=	"{0} fehlgeschlagen, {1} Konflikt(e) — siehe Protokoll"
 tab_folders	=	"Ordner"

@@ -712,6 +712,16 @@ def main():
     if method == "drive_icon":
         drive_icon()
         return
+    if method in ("drive_file", "drive_zip"):
+        from handlers import drive as drive_handler
+        params = cgi.FieldStorage()
+        if method == "drive_file":
+            drive_handler.stream_file(params)
+        elif os.environ.get("REQUEST_METHOD", "GET").upper() == "POST":
+            drive_handler.stream_zip(params)
+        else:
+            respond(False, error={"code": 405, "message": "This action requires POST"})
+        return
 
     params = cgi.FieldStorage()
 

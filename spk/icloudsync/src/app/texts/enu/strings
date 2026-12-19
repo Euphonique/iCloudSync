@@ -349,6 +349,9 @@ btn_delete_local	=	"Delete after upload"
 last_deleted	=	"{0} local cop(ies) deleted after upload"
 
 [drive]
+menu_download	=	"Download"
+menu_download_zip	=	"Download {0} files as ZIP"
+menu_select_all	=	"Select all"
 label_next_check	=	"Next check:"
 warn_issues	=	"{0} failed, {1} conflict(s) — see the log"
 tab_folders	=	"Folders"

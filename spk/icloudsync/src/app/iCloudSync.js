@@ -4211,7 +4211,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
             }
         });
 
-        this.fileStore = new Ext.data.JsonStore({ fields: ["name", "size", "modified", "state"], data: [] });
+        this.fileStore = new Ext.data.JsonStore({ fields: ["id", "zone", "name", "size", "modified", "state"], data: [] });
         this.fileGrid = new Ext.grid.GridPanel({
             cls: "ics-drive-files",
             store: this.fileStore,
@@ -4230,7 +4230,20 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
                       var c = { synced: "#4caf50", pending: "#057feb", off: "#999" }[v] || "#999";
                       return '<span style="color:' + c + ';">' + T("drive:file_" + v) + '</span>';
                   } }
-            ]
+            ],
+            // Ctrl/Shift for several files; double-click downloads one
+            sm: new Ext.grid.RowSelectionModel({ singleSelect: false }),
+            listeners: {
+                rowdblclick: function (grid, row) {
+                    self._download([self.fileStore.getAt(row)]);
+                },
+                rowcontextmenu: function (grid, row, e) {
+                    e.stopEvent();
+                    var sm = grid.getSelectionModel();
+                    if (!sm.isSelected(row)) sm.selectRow(row);
+                    self._fileMenu(e.getXY());
+                }
+            }
         });
         this.filePanel = new Ext.Panel({
             region: "center", layout: "fit", border: false,
@@ -4353,6 +4366,74 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
         if (node.children !== null) this._render();
     },
 
+    // --- file downloads ---
+
+    _fileMenu: function (xy) {
+        var self = this, T = SYNO.SDS.iCloudSync._T;
+        var recs = this.fileGrid.getSelectionModel().getSelections();
+        if (!recs.length) return;
+        if (this._menu) this._menu.destroy();
+        // DSM styles its own menu class; a plain Ext menu renders unstyled
+        this._menu = new SYNO.ux.Menu({ items: [
+            { text: recs.length === 1 ? T("drive:menu_download") : T("drive:menu_download_zip", [recs.length]),
+              handler: function () { self._download(recs); } },
+            "-",
+            { text: T("drive:menu_select_all"),
+              handler: function () { self.fileGrid.getSelectionModel().selectAll(); } }
+        ]});
+        this._menu.showAt(xy);
+    },
+
+    // One file streams straight from iCloud; several become a ZIP that is
+    // built while it downloads (api.cgi drive_file / drive_zip)
+    _download: function (recs) {
+        recs = (recs || []).filter(function (r) { return r && r.get("id"); });
+        if (!recs.length) return;
+        if (recs.length === 1) {
+            var r = recs[0];
+            var a = document.createElement("a");
+            a.href = SYNO.SDS.iCloudSync.apiUrl("method=drive_file&account_id=" + encodeURIComponent(this.accountId) +
+                "&id=" + encodeURIComponent(r.get("id")) + "&zone=" + encodeURIComponent(r.get("zone") || "") +
+                "&name=" + encodeURIComponent(r.get("name")));
+            a.style.display = "none";
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(function () { document.body.removeChild(a); }, 1000);
+            return;
+        }
+        // A form POST into a hidden frame: the browser saves the streamed
+        // ZIP itself instead of collecting it in memory first
+        var frame = document.getElementById("ics-download-frame");
+        if (!frame) {
+            frame = document.createElement("iframe");
+            frame.id = frame.name = "ics-download-frame";
+            frame.style.display = "none";
+            document.body.appendChild(frame);
+        }
+        var form = document.createElement("form");
+        form.method = "POST";
+        form.target = frame.name;
+        form.action = SYNO.SDS.iCloudSync.apiUrl("method=drive_zip");
+        var folder = this._nodes[this._selected];
+        var fields = {
+            account_id: this.accountId,
+            zipname: (folder && folder.type !== "ROOT" ? folder.name : "iCloud Drive") + ".zip",
+            items: Ext.encode(recs.map(function (r) {
+                return { id: r.get("id"), zone: r.get("zone"), name: r.get("name"), modified: r.get("modified") };
+            }))
+        };
+        Ext.iterate(fields, function (k, v) {
+            var input = document.createElement("input");
+            input.type = "hidden";
+            input.name = k;
+            input.value = v;
+            form.appendChild(input);
+        });
+        document.body.appendChild(form);
+        form.submit();
+        setTimeout(function () { document.body.removeChild(form); }, 1000);
+    },
+
     // --- selection model (see config_manager.get_drive_settings) ---
 
     _ancestors: function (id) {
@@ -4445,9 +4526,19 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
             rows.push({ id: "", kind: "header", name: SYNO.SDS.iCloudSync._T("drive:app_folders"), depth: 0 });
             if (!this._appsCollapsed) apps.forEach(function (c) { walk(c, 1); });
         }
+        // loadData scrolls the tree to the top, and the clicked row's
+        // deferred focus does again: keep the position, like the album
+        // list (_refreshGrid, #54)
+        var view = this.tree.getView();
+        var scroller = view && view.scroller ? view.scroller.dom : null;
+        var scrollTop = scroller ? scroller.scrollTop : 0;
         this.treeStore.loadData(rows);
         var idx = this.treeStore.findExact("id", this._selected || "");
         if (idx >= 0) this.tree.getSelectionModel().selectRow(idx);
+        if (scroller) {
+            scroller.scrollTop = scrollTop;
+            setTimeout(function () { scroller.scrollTop = scrollTop; }, 50);
+        }
     },
 
     _checkHtml: function (r) {

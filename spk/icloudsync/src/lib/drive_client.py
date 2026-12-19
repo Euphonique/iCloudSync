@@ -152,7 +152,7 @@ class DriveClient:
 
     # --- download ---
 
-    def _download_url(self, item):
+    def download_url(self, item):
         r = self._session.get("%s/ws/%s/download/by_id" % (self._docws, item.get("zone") or ZONE),
                               params=dict(self._params, document_id=item["docwsid"]), timeout=(15, 60))
         data = r.json()
@@ -169,7 +169,7 @@ class DriveClient:
         Returns True if it is a package (size not checkable). Raises
         DownloadStopped when should_stop() becomes true mid-stream.
         """
-        url, package = self._download_url(item)
+        url, package = self.download_url(item)
         expected = None if package else item.get("size")
         for attempt in range(4):
             have = os.path.getsize(part_path) if os.path.exists(part_path) else 0
@@ -181,7 +181,7 @@ class DriveClient:
             try:
                 r = self._dl.get(url, headers=headers, stream=True, timeout=(15, 60))
                 if r.status_code in (403, 410):
-                    url, package = self._download_url(item)  # signed URL expired
+                    url, package = self.download_url(item)  # signed URL expired
                     continue
                 if r.status_code == 416:
                     have = 0
