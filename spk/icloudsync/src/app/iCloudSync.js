@@ -269,8 +269,10 @@ Ext.define("SYNO.SDS.iCloudSync.MainWindow", {
                 ".ics-nav-item { display: flex; align-items: center; gap: 10px; padding: 7px 14px; margin: 2px 2px 2px 8px; cursor: pointer; border-radius: 8px; border: 1px solid transparent; font-size: 13px; color: #333; }" +
                 ".ics-nav-item:hover { background: #f4f8fc; border-color: #e0e5eb; }" +
                 ".ics-nav-sub { margin-left: 30px; }" +
+                // Same inset line as between accounts and global pages before, now above the pinned block
+                ".ics-nav-bottom { position: relative; }" +
+                ".ics-nav-bottom::before { content: \"\"; position: absolute; top: 0; left: 14px; right: 14px; height: 1px; background: #e0e5eb; }" +
                 ".x-view-selected.ics-nav-item { background: #e3eefa !important; border-color: #c4d8f0 !important; }" +
-                ".ics-nav-sep { height: 1px; background: #e0e5eb; margin: 10px 14px; }" +
                 ".ics-nav-ico { width: 18px; height: 18px; flex-shrink: 0; background-size: 18px; background-repeat: no-repeat; background-position: center; }" +
                 ".ics-nav-ico-photos { background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23057feb'%3E%3Cpath d='M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z'/%3E%3C/svg%3E\"); }" +
                 ".ics-nav-ico-drive { background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23057feb'%3E%3Cpath d='M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z'/%3E%3C/svg%3E\"); }" +
@@ -448,13 +450,18 @@ Ext.define("SYNO.SDS.iCloudSync.AccountList", {
         this.accounts = [];
         this.current = null;  // {kind, accountId}
 
-        this.navStore = new Ext.data.JsonStore({
-            fields: ["key", "kind", "account_id", "label", "status"],
-            data: []
-        });
+        var fields = ["key", "kind", "account_id", "label", "status"];
+        this.navStore = new Ext.data.JsonStore({ fields: fields, data: [] });
+        // Global pages, pinned to the bottom edge of the window
+        this.globalStore = new Ext.data.JsonStore({ fields: fields, data: [
+            { key: "notify", kind: "notify", label: T("nav:notifications") },
+            { key: "log", kind: "log", label: T("tab:log") },
+            { key: "about", kind: "about", label: T("tab:about") }
+        ]});
 
-        this.dataView = new Ext.DataView({
-            store: this.navStore,
+        var makeView = function (store, scroll) {
+            return new Ext.DataView({
+            store: store,
             tpl: new Ext.XTemplate(
                 '<tpl for=".">',
                 '<tpl if="kind == \'account\'">',
@@ -468,7 +475,6 @@ Ext.define("SYNO.SDS.iCloudSync.AccountList", {
                 '<tpl if="kind == \'photos\' || kind == \'drive\'">',
                 '<div class="ics-nav-row ics-nav-item ics-nav-sub x-view-item"><span class="ics-nav-ico ics-nav-ico-{kind}"></span>{label:htmlEncode}</div>',
                 '</tpl>',
-                '<tpl if="kind == \'sep\'"><div class="ics-nav-row ics-nav-sep"></div></tpl>',
                 '<tpl if="kind == \'empty\'"><div class="ics-nav-row" style="padding: 20px; text-align: center; color: #999;">{label}</div></tpl>',
                 '<tpl if="kind == \'notify\' || kind == \'log\' || kind == \'about\'">',
                 '<div class="ics-nav-row ics-nav-item x-view-item"><span class="ics-nav-ico ics-nav-ico-{kind}"></span>{label:htmlEncode}</div>',
@@ -477,18 +483,21 @@ Ext.define("SYNO.SDS.iCloudSync.AccountList", {
             ),
             itemSelector: "div.ics-nav-row",
             singleSelect: true,
-            autoScroll: true,
+            autoScroll: scroll,
             listeners: {
                 click: function (view, idx) {
-                    var r = self.navStore.getAt(idx);
-                    if (!r || r.get("kind") === "sep" || r.get("kind") === "empty") {
+                    var r = store.getAt(idx);
+                    if (!r || r.get("kind") === "empty") {
                         self._markSelected();
                         return;
                     }
                     self.select(r.get("kind"), r.get("account_id"));
                 }
             }
-        });
+            });
+        };
+        this.dataView = makeView(this.navStore, true);
+        this.globalView = makeView(this.globalStore, false);
 
         // Cloud Sync style toolbar: wide blue "+" and smaller settings-style "−"
         this.addBtn = new SYNO.ux.Button({
@@ -510,7 +519,12 @@ Ext.define("SYNO.SDS.iCloudSync.AccountList", {
         var cfg = Ext.apply({
             region: "west", width: 250, split: true, collapsible: false,
             layout: "border", border: false, cls: "ics-west-panel",
-            items: [this.toolbarPanel, { region: "center", layout: "fit", border: false, items: [this.dataView] }]
+            items: [
+                this.toolbarPanel,
+                { region: "center", layout: "fit", border: false, items: [this.dataView] },
+                { region: "south", height: 126, layout: "fit", border: false,
+                  bodyCssClass: "ics-nav-bottom", bodyStyle: "padding-top: 8px;", items: [this.globalView] }
+            ]
         }, config);
         delete cfg.appWin;
         this.appWin = config.appWin;
@@ -535,20 +549,19 @@ Ext.define("SYNO.SDS.iCloudSync.AccountList", {
             if (sv.photos) rows.push({ key: "photos:" + a.id, kind: "photos", account_id: a.id, label: T("nav:photos") });
             if (sv.drive) rows.push({ key: "drive:" + a.id, kind: "drive", account_id: a.id, label: T("nav:drive") });
         });
-        rows.push({ key: "sep", kind: "sep" });
-        rows.push({ key: "notify", kind: "notify", label: T("nav:notifications") });
-        rows.push({ key: "log", kind: "log", label: T("tab:log") });
-        rows.push({ key: "about", kind: "about", label: T("tab:about") });
         return rows;
     },
 
+    // Highlight the current entry in whichever of the two lists holds it
     _markSelected: function () {
         if (!this.current) return;
         var c = this.current;
         var key = (c.kind === "account" || c.kind === "photos" || c.kind === "drive") ? c.kind + ":" + c.accountId : c.kind;
-        var idx = this.navStore.findExact("key", key);
-        if (idx >= 0) this.dataView.select(idx);
-        else this.dataView.clearSelections();
+        [[this.navStore, this.dataView], [this.globalStore, this.globalView]].forEach(function (pair) {
+            var idx = pair[0].findExact("key", key);
+            if (idx >= 0) pair[1].select(idx);
+            else pair[1].clearSelections();
+        });
     },
 
     // kind: account | photos | drive (with accountId) or notify | log | about
@@ -649,7 +662,7 @@ Ext.define("SYNO.SDS.iCloudSync.DetailPanel", {
 
         this.views = {
             account: [this.accountTab],
-            photos: [this.overviewTab, this.albumTab, this.folderTab, this.settingsTab, this.immichTab],
+            photos: [this.overviewTab, this.albumTab, this.folderTab, this.immichTab, this.settingsTab],
             drive: [this.driveStatusTab, this.driveFoldersTab, this.driveSettingsTab],
             notify: [this.notifyTab],
             log: [this.logTab],
