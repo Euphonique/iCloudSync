@@ -1,14 +1,14 @@
 #!/bin/bash
-# Build icloudphotosync.spk from spksrc source layout (no full spksrc needed)
+# Build icloudsync.spk from spksrc source layout (no full spksrc needed)
 set -euo pipefail
 
-PKG_NAME="iCloudPhotoSync"
-PKG_VER="2.0.0"
+PKG_NAME="iCloudSync"
+PKG_VER="1.0.0"
 PKG_REV="1"
-DISPLAY_NAME="iCloud Photo Sync"
+DISPLAY_NAME="iCloud Sync"
 DESCRIPTION="Automatically mirrors your iCloud photo library to a Synology NAS."
 
-SRC_DIR="$(cd "$(dirname "$0")/spk/icloudphotosync/src" && pwd)"
+SRC_DIR="$(cd "$(dirname "$0")/spk/icloudsync/src" && pwd)"
 BUILD_DIR="$(cd "$(dirname "$0")" && pwd)/build"
 OUT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -46,9 +46,9 @@ cp "$SRC_DIR"/app/index.html "$STAGE/app/"
 # DSM loads the app as <name>.js?v=<DSM build>, so the URL never changes
 # across package updates and browsers keep running the old UI. A versioned
 # file name forces a fresh download after every update.
-APP_JS="iCloudPhotoSync-${PKG_VER}.js"
-cp "$SRC_DIR"/app/iCloudPhotoSync.js "$STAGE/app/$APP_JS"
-sed "s/\"iCloudPhotoSync\.js\"/\"$APP_JS\"/" "$SRC_DIR"/app/config > "$STAGE/app/config"
+APP_JS="iCloudSync-${PKG_VER}.js"
+cp "$SRC_DIR"/app/iCloudSync.js "$STAGE/app/$APP_JS"
+sed "s/\"iCloudSync\.js\"/\"$APP_JS\"/" "$SRC_DIR"/app/config > "$STAGE/app/config"
 cp -R "$SRC_DIR/app/images" "$STAGE/app/"
 cp -R "$SRC_DIR/app/texts" "$STAGE/app/"
 
@@ -70,7 +70,7 @@ echo "==> Generating lifecycle scripts..."
 # start-stop-status — adapted from service-setup.sh for direct use
 cat > "$BUILD_DIR/scripts/start-stop-status" <<'SSSEOF'
 #!/bin/sh
-PKG_DIR="/var/packages/iCloudPhotoSync"
+PKG_DIR="/var/packages/iCloudSync"
 TARGET_DIR="$PKG_DIR/target"
 VAR_DIR="${SYNOPKG_PKGVAR:-$PKG_DIR/var}"
 SCHEDULER="$TARGET_DIR/bin/scheduler.py"
@@ -108,7 +108,7 @@ grant_share_access() {
     # Grant the package user RW access to all configured target shares.
     # Extracts the top-level share name from each account's target_dir
     # and calls synoshare via sudo (sudoers entry created by postinst).
-    PKG_USER="iCloudPhotoSync"
+    PKG_USER="iCloudSync"
     SYNOSHARE="/usr/syno/sbin/synoshare"
     [ -x "$SYNOSHARE" ] || return 0
     for cfg in "$VAR_DIR"/accounts/*/sync_config.json; do
@@ -215,34 +215,34 @@ EOF
 # postinst
 cat > "$BUILD_DIR/scripts/postinst" <<'EOF'
 #!/bin/sh
-PKG_VAR="${SYNOPKG_PKGVAR:-/var/packages/iCloudPhotoSync/var}"
+PKG_VAR="${SYNOPKG_PKGVAR:-/var/packages/iCloudSync/var}"
 mkdir -p "$PKG_VAR/accounts" "$PKG_VAR/logs"
 [ -f "$PKG_VAR/config.json" ] || \
     echo '{"accounts": [], "default_target_dir": "/volume1/iCloudPhotos"}' > "$PKG_VAR/config.json"
-chown -R iCloudPhotoSync:iCloudPhotoSync "$PKG_VAR" 2>/dev/null || true
+chown -R iCloudSync:iCloudSync "$PKG_VAR" 2>/dev/null || true
 # Allow CGI to grant share access and self-update without package restart
-cat > /etc/sudoers.d/iCloudPhotoSync <<'SUDOEOF'
-iCloudPhotoSync ALL=(root) NOPASSWD: /usr/syno/sbin/synoshare
-iCloudPhotoSync ALL=(root) NOPASSWD: /usr/syno/bin/synopkg install /tmp/ics_update_*
+cat > /etc/sudoers.d/iCloudSync <<'SUDOEOF'
+iCloudSync ALL=(root) NOPASSWD: /usr/syno/sbin/synoshare
+iCloudSync ALL=(root) NOPASSWD: /usr/syno/bin/synopkg install /tmp/ics_update_*
 SUDOEOF
-chmod 440 /etc/sudoers.d/iCloudPhotoSync
+chmod 440 /etc/sudoers.d/iCloudSync
 # Clean legacy artifacts
-rm -f /etc/cron.d/iCloudPhotoSync 2>/dev/null || true
+rm -f /etc/cron.d/iCloudSync 2>/dev/null || true
 exit 0
 EOF
 
 # preuninst
 cat > "$BUILD_DIR/scripts/preuninst" <<'EOF'
 #!/bin/sh
-TARGET_DIR="/var/packages/iCloudPhotoSync/target"
+TARGET_DIR="/var/packages/iCloudSync/target"
 pkill -f "$TARGET_DIR/bin/sync_runner.py" 2>/dev/null || true
 pkill -f "$TARGET_DIR/bin/scheduler.py" 2>/dev/null || true
 sleep 1
 pkill -9 -f "$TARGET_DIR/bin/sync_runner.py" 2>/dev/null || true
 pkill -9 -f "$TARGET_DIR/bin/scheduler.py" 2>/dev/null || true
-sed -i "/#iCloudPhotoSync/d" /etc/crontab 2>/dev/null || true
-rm -f /etc/cron.d/iCloudPhotoSync 2>/dev/null || true
-rm -f /etc/sudoers.d/iCloudPhotoSync 2>/dev/null || true
+sed -i "/#iCloudSync/d" /etc/crontab 2>/dev/null || true
+rm -f /etc/cron.d/iCloudSync 2>/dev/null || true
+rm -f /etc/sudoers.d/iCloudSync 2>/dev/null || true
 exit 0
 EOF
 
@@ -261,15 +261,15 @@ EOF
 # postupgrade
 cat > "$BUILD_DIR/scripts/postupgrade" <<'EOF'
 #!/bin/sh
-PKG_VAR="${SYNOPKG_PKGVAR:-/var/packages/iCloudPhotoSync/var}"
-chown -R iCloudPhotoSync:iCloudPhotoSync "$PKG_VAR" 2>/dev/null || true
+PKG_VAR="${SYNOPKG_PKGVAR:-/var/packages/iCloudSync/var}"
+chown -R iCloudSync:iCloudSync "$PKG_VAR" 2>/dev/null || true
 # Ensure sudoers entry exists (may be missing from older versions)
-cat > /etc/sudoers.d/iCloudPhotoSync <<'SUDOEOF'
-iCloudPhotoSync ALL=(root) NOPASSWD: /usr/syno/sbin/synoshare
-iCloudPhotoSync ALL=(root) NOPASSWD: /usr/syno/bin/synopkg install /tmp/ics_update_*
+cat > /etc/sudoers.d/iCloudSync <<'SUDOEOF'
+iCloudSync ALL=(root) NOPASSWD: /usr/syno/sbin/synoshare
+iCloudSync ALL=(root) NOPASSWD: /usr/syno/bin/synopkg install /tmp/ics_update_*
 SUDOEOF
-chmod 440 /etc/sudoers.d/iCloudPhotoSync
-rm -f /etc/cron.d/iCloudPhotoSync 2>/dev/null || true
+chmod 440 /etc/sudoers.d/iCloudSync
+rm -f /etc/cron.d/iCloudSync 2>/dev/null || true
 exit 0
 EOF
 
@@ -305,7 +305,7 @@ distributor="SynoCommunity"
 distributor_url="https://synocommunity.com"
 os_min_ver="7.2-64570"
 dsmuidir="app"
-dsmappname="SYNO.SDS.iCloudPhotoSync.Instance"
+dsmappname="SYNO.SDS.iCloudSync.Instance"
 startable="yes"
 thirdparty="yes"
 silent_install="yes"

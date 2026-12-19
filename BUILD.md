@@ -34,14 +34,14 @@ Install the spksrc toolchain requirements:
 sudo pip3 install -r requirements.txt
 ```
 
-The iCloud Photo Sync package lives in these directories within spksrc:
+The iCloud Sync package lives in these directories within spksrc:
 
 | Directory | Purpose |
 |---|---|
 | `cross/heif-convert/` | HEIC/HEIF conversion tools (libheif 1.18.2) |
 | `cross/Lerc/` | Limited Error Raster Compression library |
 | `cross/libdeflate/` | Fast deflate/zlib/gzip compression |
-| `spk/icloudphotosync/` | The SPK package itself |
+| `spk/icloudsync/` | The SPK package itself |
 
 ## Building an SPK
 
@@ -49,7 +49,7 @@ Build for a specific architecture (e.g. x64 for DSM 7.2):
 
 ```bash
 cd ~/spksrc
-make -C spk/icloudphotosync arch-x64-7.2
+make -C spk/icloudsync arch-x64-7.2
 ```
 
 Common architecture targets:
@@ -62,12 +62,12 @@ Common architecture targets:
 
 The built SPK file appears in:
 ```
-spk/icloudphotosync/packages/icloudphotosync_<arch>_<version>.spk
+spk/icloudsync/packages/icloudsync_<arch>_<version>.spk
 ```
 
 To clean build artifacts and rebuild from scratch:
 ```bash
-make -C spk/icloudphotosync clean
+make -C spk/icloudsync clean
 make -C cross/heif-convert clean   # if cross-package changed
 ```
 
@@ -75,7 +75,7 @@ make -C cross/heif-convert clean   # if cross-package changed
 
 ### 1. Bump the version
 
-Edit `spk/icloudphotosync/Makefile`:
+Edit `spk/icloudsync/Makefile`:
 
 ```makefile
 SPK_VERS = 1.5.0      # new version (X.Y.Z: major.minor.bugfix)
@@ -85,7 +85,7 @@ CHANGELOG = ...        # describe what changed
 
 ### 2. Update the application files
 
-Copy updated source files into `spk/icloudphotosync/src/`:
+Copy updated source files into `spk/icloudsync/src/`:
 
 - `src/bin/` — Python entry points (scheduler.py, sync_runner.py, move_runner.py)
 - `src/lib/` — Python library modules and handlers
@@ -97,12 +97,12 @@ Copy updated source files into `spk/icloudphotosync/src/`:
 ### 3. Build and test
 
 ```bash
-make -C spk/icloudphotosync arch-x64-7.2
+make -C spk/icloudsync arch-x64-7.2
 ```
 
 Install the resulting `.spk` on a test NAS via **Package Center > Manual Install** and verify:
 - Package starts without errors
-- Web UI loads at `http://<NAS>:5000/webman/3rdparty/icloudphotosync/`
+- Web UI loads at `http://<NAS>:5000/webman/3rdparty/icloudsync/`
 - iCloud login and 2FA work
 - Photo sync runs correctly
 - HEIC-to-JPEG conversion works
@@ -111,10 +111,10 @@ Install the resulting `.spk` on a test NAS via **Package Center > Manual Install
 
 ```bash
 cd ~/spksrc
-git checkout -b update/icloudphotosync-<version>
-git add spk/icloudphotosync/
-git commit -m "icloudphotosync: update to <version>"
-git push fork update/icloudphotosync-<version>
+git checkout -b update/icloudsync-<version>
+git add spk/icloudsync/
+git commit -m "icloudsync: update to <version>"
+git push fork update/icloudsync-<version>
 ```
 
 ### 5. Create a Pull Request
@@ -122,8 +122,8 @@ git push fork update/icloudphotosync-<version>
 ```bash
 gh pr create --repo SynoCommunity/spksrc \
     --base master \
-    --head Euphonique:update/icloudphotosync-<version> \
-    --title "icloudphotosync: update to <version>" \
+    --head Euphonique:update/icloudsync-<version> \
+    --title "icloudsync: update to <version>" \
     --body "Summary of changes..."
 ```
 

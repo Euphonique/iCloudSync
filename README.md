@@ -1,4 +1,4 @@
-# Synology iCloud Photo Sync
+# Synology iCloud Sync
 A native Synology DSM 7.2 package that automatically mirrors your iCloud photo library to your NAS — so your memories live on storage you own, not just on Apple's servers.
 Runs as a proper DSM app with its own tile, settings UI, scheduler daemon, and DSM notifications. No Docker, no cron hacks, no SSH fiddling.
 
@@ -23,7 +23,7 @@ Built with the [SynoCommunity/spksrc](https://github.com/SynoCommunity/spksrc) c
 - **Native DSM UI** — built with SYNO.ux components
 - **Notifications** — email (own SMTP) or webhook (JSON, ntfy, Discord) when an iCloud session expires
 - **Multi-language** — English, German, Dutch and Simplified Chinese
-- **Unprivileged** — runs as `iCloudPhotoSync`, not root
+- **Unprivileged** — runs as `iCloudSync`, not root
 
 ## Immich
 
@@ -45,7 +45,7 @@ The API key belongs to an Immich user, so each iCloud account can upload to a di
 
 You always find the latest version under releases:
 
-[https://github.com/Euphonique/iCloudPhotoSync/releases/latest](https://github.com/Euphonique/iCloudPhotoSync/releases/latest)
+[https://github.com/Euphonique/iCloudSync/releases/latest](https://github.com/Euphonique/iCloudSync/releases/latest)
 
 ## Building
 
@@ -57,7 +57,7 @@ No spksrc checkout required — just run the included build script:
 ./build.sh
 ```
 
-The resulting `.spk` file is created in the project root (e.g. `iCloudPhotoSync-2.0.0.spk`).
+The resulting `.spk` file is created in the project root (e.g. `iCloudSync-2.0.0.spk`).
 
 ### Building with spksrc
 
@@ -72,12 +72,12 @@ Alternatively, build via the full [spksrc](https://github.com/SynoCommunity/spks
 
 2. Copy or symlink the package directory into your spksrc checkout:
    ```bash
-   cp -r /path/to/iCloudPhotoSync-spksrc/spk/icloudphotosync spk/
+   cp -r /path/to/iCloudSync-spksrc/spk/icloudsync spk/
    ```
 
 3. Build:
    ```bash
-   cd spk/icloudphotosync
+   cd spk/icloudsync
    make arch-x64-7.2
    ```
 
@@ -86,7 +86,7 @@ The resulting `.spk` files land in `packages/`.
 ## Package structure (spksrc layout)
 
 ```
-spk/icloudphotosync/
+spk/icloudsync/
   Makefile                 spksrc package definition
   PLIST                    File list for SPK contents
   src/
@@ -142,7 +142,7 @@ Sadly had to remove the Shared Albums feature from Settings, Albums tab, and syn
 ## Privacy & security
 
 - Apple password is **never stored permanently** — it is only held temporarily during the 2FA handshake, encrypted with PBKDF2-derived keys and HMAC-authenticated, and kept in RAM only (`/dev/shm`). It is discarded immediately after authentication completes.
-- Session cookies stored under `/var/packages/iCloudPhotoSync/var/accounts/{id}/` with restrictive file permissions (owner-only)
+- Session cookies stored under `/var/packages/iCloudSync/var/accounts/{id}/` with restrictive file permissions (owner-only)
 - All API endpoints require a logged-in DSM user: every request is verified against DSM's `authenticate.cgi`, including the SynoToken when DSM's CSRF protection is enabled
 - Immich API keys and SMTP passwords are stored encrypted, never sent back to the browser, and only ever sent to the server they were entered for
 - No telemetry, no analytics, no phone-home
@@ -160,10 +160,10 @@ Not affiliated with or endorsed by Apple Inc. "Apple", "iCloud", and related mar
 
 
 
-<a href="https://www.star-history.com/?repos=euphonique%2Ficloudphotosync&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=euphonique%2Ficloudsync&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=euphonique/icloudphotosync&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=euphonique/icloudphotosync&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=euphonique/icloudphotosync&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=euphonique/icloudsync&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=euphonique/icloudsync&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=euphonique/icloudsync&type=date&legend=top-left" />
  </picture>
 </a>
