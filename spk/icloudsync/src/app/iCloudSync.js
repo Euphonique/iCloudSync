@@ -98,6 +98,37 @@ SYNO.SDS.iCloudSync._showDialog = function (opts) {
     return win;
 };
 
+// One-line text input in the same style (e.g. "Rename"). cb(value) on OK.
+SYNO.SDS.iCloudSync._prompt = function (opts, cb) {
+    var T = SYNO.SDS.iCloudSync._T, win;
+    var field = new SYNO.ux.TextField({ value: opts.value || "", anchor: "100%", hideLabel: true,
+        listeners: { specialkey: function (f, e) { if (e.getKey() === e.ENTER) ok(); } } });
+    var ok = function () {
+        var v = (field.getValue() || "").trim();
+        if (!v) return;
+        win.close();
+        cb(v);
+    };
+    var WinCls = (window.SYNO && SYNO.SDS && SYNO.SDS.ModalWindow) ? SYNO.SDS.ModalWindow : SYNO.ux.Window;
+    win = new WinCls({
+        title: opts.title || "", modal: true, width: opts.width || 460, height: 190, resizable: false,
+        layout: "fit",
+        items: [{ xtype: "form", border: false, bodyStyle: "padding: 18px 20px; background: #fff;",
+                  items: [{ xtype: "displayfield", hideLabel: true, value: opts.label || "" }, field] }],
+        fbar: { style: "padding: 0 11px 17px 0;", items: [
+            new SYNO.ux.Button({ text: T("common:cancel"), handler: function () { win.close(); } }),
+            new SYNO.ux.Button({ text: opts.okText || T("common:ok"), btnStyle: "blue", handler: ok })
+        ]}
+    });
+    win.show();
+    // Select the name without its extension, like Finder/File Station
+    setTimeout(function () {
+        field.focus();
+        var dom = field.getEl() && field.getEl().dom, v = field.getValue(), dot = v.lastIndexOf(".");
+        if (dom && dom.setSelectionRange) dom.setSelectionRange(0, dot > 0 ? dot : v.length);
+    }, 200);
+};
+
 // Convenience: simple OK alert. `msg` may contain HTML (e.g. <br>) -- the
 // caller is responsible for encoding any user-supplied content.
 SYNO.SDS.iCloudSync._showMsg = function (title, msg, level) {
@@ -4279,7 +4310,8 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
             }
         });
 
-        this.fileStore = new Ext.data.JsonStore({ fields: ["id", "zone", "name", "size", "modified", "state"], data: [] });
+        this.fileStore = new Ext.data.JsonStore({ fields: ["id", "zone", "parent", "name", "size", "modified", "state"], data: [] });
+        this._basket = {};  // id -> {id, zone, name, modified, folder}
         this.fileGrid = new Ext.grid.GridPanel({
             cls: "ics-drive-files",
             store: this.fileStore,
@@ -4313,8 +4345,14 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
                 }
             }
         });
+        // Download list across folders, like the photo export list
+        this.basketBtn = new SYNO.ux.Button({ text: T("drive:btn_basket", [0]), disabled: true,
+            handler: function () { self._downloadBasket(); } });
+        this.basketClearBtn = new SYNO.ux.Button({ text: T("drive:btn_basket_clear"), disabled: true,
+            handler: function () { self._basket = {}; self._updateBasket(); } });
         this.filePanel = new Ext.Panel({
             region: "center", layout: "fit", border: false,
+            tbar: [this.basketBtn, { xtype: "tbspacer", width: 6 }, this.basketClearBtn],
             items: [this.fileGrid]
         });
 
@@ -4358,6 +4396,8 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
         this.accountId = accountData.id;
         this._authenticated = accountData.status === "authenticated";
         this._reset();
+        this._basket = {};  // files of another account
+        this._updateBasket();
         this.treeStore.loadData([]);
         this.fileStore.loadData([]);
         if (this.isVisible()) this.reload();
@@ -4420,7 +4460,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
             });
             self._render();
             self._appInfo(id);
-            if (cb) cb(data.files || []);
+            if (cb) cb((data.files || []).map(function (f) { f.parent = id; return f; }));
         }, 120000);
     },
 
@@ -4488,14 +4528,121 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
         if (!recs.length) return;
         if (this._menu) this._menu.destroy();
         // DSM styles its own menu class; a plain Ext menu renders unstyled
+        var one = recs.length === 1;
         this._menu = new SYNO.ux.Menu({ items: [
-            { text: recs.length === 1 ? T("drive:menu_download") : T("drive:menu_download_zip", [recs.length]),
+            { text: one ? T("drive:menu_download") : T("drive:menu_download_zip", [recs.length]),
               handler: function () { self._download(recs); } },
+            { text: one ? T("drive:menu_add_basket") : T("drive:menu_add_basket_n", [recs.length]),
+              handler: function () { self._addToBasket(recs); } },
+            "-",
+            { text: T("drive:menu_rename"), disabled: !one,
+              handler: function () { self._rename(recs[0]); } },
+            { text: T("drive:menu_show_nas"), disabled: !one || recs[0].get("state") !== "synced",
+              handler: function () { self._showOnNas(recs[0]); } },
+            "-",
+            { text: one ? T("drive:menu_trash") : T("drive:menu_trash_n", [recs.length]),
+              handler: function () { self._trash(recs); } },
             "-",
             { text: T("drive:menu_select_all"),
               handler: function () { self.fileGrid.getSelectionModel().selectAll(); } }
         ]});
         this._menu.showAt(xy);
+    },
+
+    // Folder path below the root, for the download list's ZIP layout
+    _folderPath: function (id) {
+        var parts = [], n = this._nodes[id];
+        while (n && n.type !== "ROOT") {
+            parts.unshift(n.name);
+            n = this._nodes[n.parent];
+        }
+        return parts.join("/");
+    },
+
+    _addToBasket: function (recs) {
+        var self = this;
+        recs.forEach(function (r) {
+            self._basket[r.get("id")] = { id: r.get("id"), zone: r.get("zone"), name: r.get("name"),
+                                          modified: r.get("modified"), folder: self._folderPath(r.get("parent")) };
+        });
+        this._updateBasket();
+    },
+
+    _updateBasket: function () {
+        var n = Object.keys(this._basket).length;
+        this.basketBtn.setText(SYNO.SDS.iCloudSync._T("drive:btn_basket", [n]));
+        this.basketBtn.setDisabled(!n);
+        this.basketClearBtn.setDisabled(!n);
+    },
+
+    _downloadBasket: function () {
+        var self = this, items = Object.keys(this._basket).map(function (k) { return self._basket[k]; });
+        if (items.length) this._zip(items, "iCloud Drive.zip");
+    },
+
+    _rename: function (r) {
+        var self = this, T = SYNO.SDS.iCloudSync._T;
+        SYNO.SDS.iCloudSync._prompt({ title: T("drive:menu_rename"), label: T("drive:rename_label"),
+                                      value: r.get("name"), okText: T("drive:menu_rename") }, function (name) {
+            if (name === r.get("name")) return;
+            self.appWin.apiRequest("drive", { action: "rename", account_id: self.accountId,
+                                              id: r.get("id"), parent: r.get("parent"), name: name },
+                function (success, data, errMsg) {
+                    if (!success) {
+                        SYNO.SDS.iCloudSync._showMsg(T("overview:status_error"), Ext.util.Format.htmlEncode(errMsg || ""), "error");
+                        return;
+                    }
+                    self._refreshFiles();
+                });
+        });
+    },
+
+    // Deleting in iCloud removes the file on all devices: always confirm
+    _trash: function (recs) {
+        var self = this, T = SYNO.SDS.iCloudSync._T, enc = Ext.util.Format.htmlEncode;
+        var what = recs.length === 1 ? "<b>" + enc(recs[0].get("name")) + "</b>" : recs.length;
+        SYNO.SDS.iCloudSync._showDialog({
+            title: T("drive:trash_title"),
+            msg: T(recs.length === 1 ? "drive:trash_confirm" : "drive:trash_confirm_n", [what]),
+            level: "warning", width: 520, height: 260,
+            buttons: [
+                { text: T("common:cancel"), choice: "cancel" },
+                { text: T("drive:btn_trash"), primary: true, danger: true, choice: "ok" }
+            ],
+            onClick: function (choice) {
+                if (choice !== "ok") return;
+                self.appWin.apiRequest("drive", { action: "trash", account_id: self.accountId,
+                    items: Ext.encode(recs.map(function (r) { return { id: r.get("id"), parent: r.get("parent") }; })) },
+                    function (success, data, errMsg) {
+                        if (!success) {
+                            SYNO.SDS.iCloudSync._showMsg(T("overview:status_error"), enc(errMsg || ""), "error");
+                            return;
+                        }
+                        recs.forEach(function (r) { delete self._basket[r.get("id")]; });
+                        self._updateBasket();
+                        self._refreshFiles();
+                    });
+            }
+        });
+    },
+
+    _showOnNas: function (r) {
+        var T = SYNO.SDS.iCloudSync._T;
+        this.appWin.apiRequest("drive", { action: "local_path", account_id: this.accountId, id: r.get("id") },
+            function (success, data, errMsg) {
+                if (!success) {
+                    SYNO.SDS.iCloudSync._showMsg(T("overview:status_error"), Ext.util.Format.htmlEncode(errMsg || ""), "error");
+                    return;
+                }
+                SYNO.SDS.AppLaunch("SYNO.SDS.App.FileStation3.Instance", { openfile: data.path, folder_path: data.folder });
+            });
+    },
+
+    // Reload the current folder after a change (its cache is stale)
+    _refreshFiles: function () {
+        var n = this._nodes[this._selected];
+        if (n) delete n.fileCache;
+        if (this._selected) this._select(this._selected);
     },
 
     // One file streams straight from iCloud; several become a ZIP that is
@@ -4515,8 +4662,16 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
             setTimeout(function () { document.body.removeChild(a); }, 1000);
             return;
         }
-        // A form POST into a hidden frame: the browser saves the streamed
-        // ZIP itself instead of collecting it in memory first
+        var folder = this._nodes[this._selected];
+        this._zip(recs.map(function (r) {
+            return { id: r.get("id"), zone: r.get("zone"), name: r.get("name"), modified: r.get("modified") };
+        }), (folder && folder.type !== "ROOT" ? folder.name : "iCloud Drive") + ".zip");
+    },
+
+    // A form POST into a hidden frame: the browser saves the streamed ZIP
+    // itself instead of collecting it in memory first. items: {id, zone,
+    // name, modified[, folder]} — folder puts the file in that ZIP folder
+    _zip: function (items, zipname) {
         var frame = document.getElementById("ics-download-frame");
         if (!frame) {
             frame = document.createElement("iframe");
@@ -4528,14 +4683,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
         form.method = "POST";
         form.target = frame.name;
         form.action = SYNO.SDS.iCloudSync.apiUrl("method=drive_zip");
-        var folder = this._nodes[this._selected];
-        var fields = {
-            account_id: this.accountId,
-            zipname: (folder && folder.type !== "ROOT" ? folder.name : "iCloud Drive") + ".zip",
-            items: Ext.encode(recs.map(function (r) {
-                return { id: r.get("id"), zone: r.get("zone"), name: r.get("name"), modified: r.get("modified") };
-            }))
-        };
+        var fields = { account_id: this.accountId, zipname: zipname, items: Ext.encode(items) };
         Ext.iterate(fields, function (k, v) {
             var input = document.createElement("input");
             input.type = "hidden";

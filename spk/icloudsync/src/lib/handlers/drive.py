@@ -9,6 +9,9 @@ Actions:
   start    — Start a Drive sync in the background (full=1: full scan)
   stop     — Ask a running Drive sync to stop
   confirm_deletes — Release deletions held back by the safety brake
+  rename   — Rename a file in iCloud (id, parent, name); the NAS copy follows
+  trash    — Move files to the iCloud trash (items=JSON [{id, parent}])
+  local_path — File Station path of a synced file (id)
 """
 import json
 import os
@@ -50,6 +53,12 @@ def handle(params):
     if action == "stop":
         drive_engine.request_stop(account_id)
         return {"success": True, "data": {}}
+    if action == "rename":
+        return _rename(account_id, account, params)
+    if action == "trash":
+        return _trash(account_id, account, params)
+    if action == "local_path":
+        return _local_path(account_id, params.getvalue("id", "").strip())
     if action == "confirm_deletes":
         m = DriveManifest(account_id)
         try:
@@ -319,6 +328,113 @@ def _list(account_id, account, parent):
     return {"success": True, "data": {"parent": parent, "folders": folders, "files": files}}
 
 
+# --- file operations from the file list (act in iCloud; the NAS copy
+# follows with the next sync, which is started right away) ---
+
+def _follow_up(account_id, account):
+    """Let the NAS copy catch up now instead of at the next check."""
+    settings = config_manager.get_drive_settings(account_id)
+    if settings["enabled"] and settings["target_dir"] and drive_engine.first_run_done(account_id):
+        _start(account_id, account, False)
+
+
+def _items_in(client, parent, ids):
+    """Current drivews entries (with etag) of the given docwsids in parent."""
+    from drive_client import DriveClient
+    listing = DriveClient(client.api).folders([parent]).get(parent)
+    if listing is None:
+        raise RuntimeError("This folder could not be read from iCloud Drive")
+    return {it.get("docwsid"): it for it in listing["items"] if it.get("docwsid") in ids}
+
+
+def _rename(account_id, account, params):
+    from drive_client import DriveClient, full_name
+    doc_id = params.getvalue("id", "").strip()
+    parent = params.getvalue("parent", "").strip()
+    name = (params.getvalue("name", "") or "").strip()
+    if not name or "/" in name or name in (".", "..") or len(name) > 255:
+        return _err(402, "Invalid name")
+
+    def do(client):
+        drive = DriveClient(client.api)
+        listing = drive.folders([parent]).get(parent)
+        if listing is None:
+            raise RuntimeError("This folder could not be read from iCloud Drive")
+        item = next((it for it in listing["items"] if it.get("docwsid") == doc_id), None)
+        if not item:
+            raise RuntimeError("The file is no longer in this folder")
+        if any(full_name(it) == name for it in listing["items"] if it.get("docwsid") != doc_id):
+            raise ValueError("A file named %s already exists in this folder" % name)
+        drive.rename(item, name)
+
+    try:
+        _quick(account_id, account, do)
+    except _NotSignedIn:
+        return _err(303, "Not authenticated")
+    except ValueError as e:
+        return _err(409, str(e))
+    except Exception as e:
+        return _err(500, "Could not rename: %s" % e)
+    _follow_up(account_id, account)
+    return {"success": True, "data": {}}
+
+
+def _trash(account_id, account, params):
+    """Files to iCloud's "Recently Deleted" (30 days) — the NAS copy goes to
+    the recycle bin with the next sync, as for any deletion in iCloud."""
+    from drive_client import DriveClient
+    try:
+        items = json.loads(params.getvalue("items", "") or "[]")[:500]
+    except ValueError:
+        items = []
+    by_parent = {}
+    for it in items:
+        if isinstance(it, dict) and it.get("id") and it.get("parent"):
+            by_parent.setdefault(it["parent"], set()).add(it["id"])
+    if not by_parent:
+        return _err(402, "No files")
+
+    def do(client):
+        found = []
+        for parent, ids in by_parent.items():
+            found += list(_items_in(client, parent, ids).values())
+        DriveClient(client.api).trash(found)
+        return len(found)
+
+    try:
+        _client, count = _quick(account_id, account, do)
+    except _NotSignedIn:
+        return _err(303, "Not authenticated")
+    except Exception as e:
+        return _err(500, "Could not delete: %s" % e)
+    _follow_up(account_id, account)
+    return {"success": True, "data": {"count": count}}
+
+
+def _local_path(account_id, doc_id):
+    """File Station path ("/share/dir/file") of a synced file."""
+    from drive_engine import _DriveSync
+    settings = config_manager.get_drive_settings(account_id)
+    m = DriveManifest(account_id)
+    try:
+        row = m.file(doc_id)
+        if not row:
+            return _err(404, "Not synced to the NAS")
+        rel = _DriveSync._path_fn(m.all_folders())(row["parent"])
+    finally:
+        m.close()
+    if rel is None:
+        return _err(404, "Not synced to the NAS")
+    from sync_engine import _resolve_target_dir
+    target = _resolve_target_dir(settings["target_dir"], account_id)
+    path = os.path.join(target, rel, row["name"]) if rel else os.path.join(target, row["name"])
+    if not os.path.exists(path):
+        return _err(404, "The NAS copy is missing")
+    # /volume1/share/dir/file -> /share/dir/file (File Station's view)
+    share_path = re.sub(r"^/volume\d+", "", path)
+    return {"success": True, "data": {"path": share_path, "folder": os.path.dirname(share_path)}}
+
+
 def _start(account_id, account, full):
     if account.get("status") != "authenticated":
         return _err(303, "Account not authenticated")
@@ -429,7 +545,9 @@ def stream_zip(params):
     # An unseekable output makes zipfile write data descriptors: streaming
     with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED, allowZip64=True) as zf:
         for it in items:
-            name = _clean_name(it.get("name"))
+            # "folder" (download list across folders) keeps files in their folders
+            folder = "/".join(_clean_name(p) for p in str(it.get("folder") or "").split("/") if p.strip(" ."))
+            name = (folder + "/" if folder else "") + _clean_name(it.get("name"))
             base, ext = os.path.splitext(name)
             n = 2
             while name in used:
