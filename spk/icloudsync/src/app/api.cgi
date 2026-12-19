@@ -657,6 +657,30 @@ def _deny():
     print(body)
 
 
+def drive_icon():
+    """Serve an app folder icon cached by the drive handler's list action."""
+    import config_manager
+    from handlers import drive as drive_handler
+    params = cgi.FieldStorage()
+    account_id = params.getvalue("account_id", "").strip()
+    key = params.getvalue("key", "").strip()
+    path = None
+    if config_manager.get_account(account_id) and drive_handler.ICON_KEY_RE.match(key):
+        path = os.path.join(drive_handler.icon_dir(account_id), key + ".png")
+    if not path or not os.path.isfile(path):
+        print("Status: 404 Not Found")
+        print("Content-Type: text/plain")
+        print()
+        print("No icon")
+        return
+    with open(path, "rb") as f:
+        data = f.read()
+    sys.stdout.buffer.write(b"Content-Type: image/png\r\n")
+    sys.stdout.buffer.write(("Content-Length: %d\r\n" % len(data)).encode())
+    sys.stdout.buffer.write(b"Cache-Control: private, max-age=604800\r\n\r\n")
+    sys.stdout.buffer.write(data)
+
+
 def main():
     # Every endpoint touches Apple credentials, the user's photos or the
     # filesystem — none may be reachable without a DSM login (#77).
@@ -684,6 +708,9 @@ def main():
         return
     if method == "log_export":
         export_logs_zip()
+        return
+    if method == "drive_icon":
+        drive_icon()
         return
 
     params = cgi.FieldStorage()

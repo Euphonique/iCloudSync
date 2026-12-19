@@ -269,13 +269,24 @@ Ext.define("SYNO.SDS.iCloudSync.MainWindow", {
                 ".ics-nav-item { display: flex; align-items: center; gap: 10px; padding: 7px 14px; margin: 2px 2px 2px 8px; cursor: pointer; border-radius: 8px; border: 1px solid transparent; font-size: 13px; color: #333; }" +
                 ".ics-nav-item:hover { background: #f4f8fc; border-color: #e0e5eb; }" +
                 ".ics-nav-sub { margin-left: 30px; }" +
+                // Drive file list: no grid lines, quiet header
+                ".ics-drive-files .x-grid3, .ics-drive-files .x-grid3-body, .ics-drive-files .x-panel-body { border: none !important; }" +
+                ".ics-drive-files .x-grid3-header { background: #fff !important; border: none !important; border-bottom: 1px solid #e8edf2 !important; }" +
+                ".ics-drive-files .x-grid3-hd-row td, .ics-drive-files .x-grid3-hd { border: none !important; background: #fff !important; }" +
+                ".ics-drive-files .x-grid3-hd-inner { color: #888; font-weight: normal; background: none !important; padding: 8px 10px; }" +
+                ".ics-drive-files .x-grid3-row, .ics-drive-files .x-grid3-row td, .ics-drive-files .x-grid3-row-table { border: none !important; }" +
+                ".ics-drive-files .x-grid3-row-alt { background: #fff; }" +
+                ".ics-drive-files .x-grid3-cell-inner { padding: 7px 10px; line-height: 20px; }" +
+                ".ics-drive-files .x-grid3-row-over { background: #f4f8fc !important; }" +
+                ".ics-drive-files .x-grid3-row-selected, .ics-drive-files .x-grid3-row-selected td { background: #e3eefa !important; }" +
                 // Same inset line as between accounts and global pages before, now above the pinned block
                 ".ics-nav-bottom { position: relative; }" +
                 ".ics-nav-bottom::before { content: \"\"; position: absolute; top: 0; left: 14px; right: 14px; height: 1px; background: #e0e5eb; }" +
                 ".x-view-selected.ics-nav-item { background: #e3eefa !important; border-color: #c4d8f0 !important; }" +
                 ".ics-nav-ico { width: 18px; height: 18px; flex-shrink: 0; background-size: 18px; background-repeat: no-repeat; background-position: center; }" +
-                ".ics-nav-ico-photos { background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23057feb'%3E%3Cpath d='M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z'/%3E%3C/svg%3E\"); }" +
-                ".ics-nav-ico-drive { background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23057feb'%3E%3Cpath d='M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z'/%3E%3C/svg%3E\"); }" +
+                ".ics-nav-ico-photos { background-image: url(\"/webman/3rdparty/iCloudSync/images/photos.svg\"); }" +
+                ".ics-nav-ico-drive { background-image: url(\"/webman/3rdparty/iCloudSync/images/icloud.svg\"); }" +
+                ".ics-nav-ico-apps { background-image: url(\"/webman/3rdparty/iCloudSync/images/appstore.svg\"); }" +
                 ".ics-nav-ico-notify { background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%238a949e'%3E%3Cpath d='M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z'/%3E%3C/svg%3E\"); }" +
                 ".ics-nav-ico-log { background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%238a949e'%3E%3Cpath d='M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z'/%3E%3C/svg%3E\"); }" +
                 ".ics-nav-ico-about { background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%238a949e'%3E%3Cpath d='M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z'/%3E%3C/svg%3E\"); }" +
@@ -655,7 +666,8 @@ Ext.define("SYNO.SDS.iCloudSync.DetailPanel", {
         this.immichTab = new SYNO.SDS.iCloudSync.ImmichSettings(w);
         this.driveStatusTab = new SYNO.SDS.iCloudSync.DriveStatus(w);
         this.driveFoldersTab = new SYNO.SDS.iCloudSync.DriveFolders(w);
-        this.driveSettingsTab = new SYNO.SDS.iCloudSync.DriveSettings(w);
+        this.driveTargetTab = new SYNO.SDS.iCloudSync.DriveSettings({ appWin: config.appWin, part: "target" });
+        this.driveSettingsTab = new SYNO.SDS.iCloudSync.DriveSettings({ appWin: config.appWin, part: "general" });
         this.notifyTab = new SYNO.SDS.iCloudSync.NotificationSettings(w);
         this.logTab = new SYNO.SDS.iCloudSync.LogViewer(w);
         this.aboutTab = new SYNO.SDS.iCloudSync.AboutTab(w);
@@ -663,7 +675,7 @@ Ext.define("SYNO.SDS.iCloudSync.DetailPanel", {
         this.views = {
             account: [this.accountTab],
             photos: [this.overviewTab, this.albumTab, this.folderTab, this.immichTab, this.settingsTab],
-            drive: [this.driveStatusTab, this.driveFoldersTab, this.driveSettingsTab],
+            drive: [this.driveStatusTab, this.driveFoldersTab, this.driveTargetTab, this.driveSettingsTab],
             notify: [this.notifyTab],
             log: [this.logTab],
             about: [this.aboutTab]
@@ -1573,7 +1585,7 @@ Ext.define("SYNO.SDS.iCloudSync.AlbumGrid", {
                             meta.attr = 'style="padding: 0;"';
                             return '<div style="font-weight: 600; font-size: 13px; padding: 6px 0;">' +
                                    '<span class="' + arrowCls + '"></span>' +
-                                   '<img src="/webman/3rdparty/iCloudSync/images/applephotos.png" style="width:16px;height:16px;vertical-align:middle;margin-right:6px;" />' +
+                                   '<span class="ics-nav-ico ics-nav-ico-photos" style="display:inline-block;width:16px;height:16px;background-size:16px;vertical-align:middle;margin-right:6px;"></span>' +
                                    Ext.util.Format.htmlEncode(val) + '</div>';
                         }
                         var parentFolder = record.get("parent_folder") || "";
@@ -2852,14 +2864,18 @@ Ext.define("SYNO.SDS.iCloudSync.SyncSettings", {
 
         this.browseBtn = new SYNO.ux.Button({
             text: SYNO.SDS.iCloudSync._T("settings:btn_browse"),
-            style: "margin-left: 8px;",
+            margins: "0 0 0 8",  // hbox margin: counted in the width, unlike a CSS margin
             handler: function () { self._openFolderChooser(); }
         });
 
         this.targetDirComposite = new Ext.Container({
             fieldLabel: SYNO.SDS.iCloudSync._T("settings:label_target_dir"),
+            // Room for the field border and the button: at exactly 28 px the
+            // hbox (overflow hidden) cut off their bottom and right edges
             layout: "hbox",
-            anchor: "100%",
+            layoutConfig: { align: "middle" },
+            height: 32,
+            anchor: "-4",
             items: [this.targetDirField, this.browseBtn]
         });
 
@@ -4197,6 +4213,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
 
         this.fileStore = new Ext.data.JsonStore({ fields: ["name", "size", "modified", "state"], data: [] });
         this.fileGrid = new Ext.grid.GridPanel({
+            cls: "ics-drive-files",
             store: this.fileStore,
             border: false,
             autoExpandColumn: "ics-drive-file",
@@ -4207,7 +4224,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
                 { header: T("drive:col_size"), dataIndex: "size", width: 90, sortable: true, align: "right",
                   renderer: function (v) { return SYNO.SDS.iCloudSync.Drive.fmtSize(v); } },
                 { header: T("drive:col_modified"), dataIndex: "modified", width: 150, sortable: true,
-                  renderer: function (v) { return v ? Ext.util.Format.htmlEncode(new Date(v).toLocaleString()) : ""; } },
+                  renderer: function (v) { return v ? SYNO.SDS.iCloudSync.fmtDate(Date.parse(v) / 1000) : ""; } },
                 { header: T("drive:col_state"), dataIndex: "state", width: 130,
                   renderer: function (v) {
                       var c = { synced: "#4caf50", pending: "#057feb", off: "#999" }[v] || "#999";
@@ -4217,7 +4234,6 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
         });
         this.filePanel = new Ext.Panel({
             region: "center", layout: "fit", border: false,
-            tbar: [{ xtype: "tbtext", text: "", itemId: "path" }],
             items: [this.fileGrid]
         });
 
@@ -4311,7 +4327,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
             node.children = [];
             (data.folders || []).forEach(function (f) {
                 var old = self._nodes[f.id] || {};
-                self._nodes[f.id] = { name: f.name, type: f.type, parent: id, files: f.files,
+                self._nodes[f.id] = { name: f.name, type: f.type, parent: id, files: f.files, subfolders: f.subfolders, icon: f.icon,
                                       children: old.children || null, expanded: !!old.expanded };
                 node.children.push(f.id);
             });
@@ -4330,21 +4346,11 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
     _select: function (id) {
         var self = this, node = this._nodes[id];
         this._selected = id;
-        this.filePanel.getTopToolbar().getComponent("path").setText(Ext.util.Format.htmlEncode(this._path(id)));
         this.fileStore.loadData([]);
         this._load(id, function (files) {
             if (self._selected === id) self.fileStore.loadData(files);
         });
         if (node.children !== null) this._render();
-    },
-
-    _path: function (id) {
-        var parts = [], n = this._nodes[id];
-        while (n) {
-            parts.unshift(n.name);
-            n = this._nodes[n.parent];
-        }
-        return parts.join(" / ");
     },
 
     // --- selection model (see config_manager.get_drive_settings) ---
@@ -4455,17 +4461,24 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
         var enc = Ext.util.Format.htmlEncode, kind = r.get("kind");
         if (kind === "header") {
             return '<div style="font-weight: 600; font-size: 13px; padding: 2px 0;"><span class="ics-library-arrow' +
-                (this._appsCollapsed ? " collapsed" : "") + '"></span>' + enc(r.get("name")) + '</div>';
+                (this._appsCollapsed ? " collapsed" : "") + '"></span>' +
+                '<span class="ics-nav-ico ics-nav-ico-apps" style="display:inline-block;width:16px;height:16px;background-size:16px;vertical-align:middle;margin-right:4px;"></span>' +
+                enc(r.get("name")) + '</div>';
         }
-        var indent = "padding-left: " + (r.get("depth") * 18) + "px;";
+        // Top-level folders line up with the root, deeper levels indent from there
+        var indent = "padding-left: " + (Math.max(0, r.get("depth") - 1) * 18) + "px;";
         if (kind === "loading") return '<span style="' + indent + 'color:#999;">' + enc(r.get("name")) + '</span>';
         var n = this._nodes[r.get("id")];
         var isRoot = n.type === "ROOT";
-        var arrow = (n.children === null || n.children.length)
+        // Chevron only where subfolders exist or might (not loaded, counts unknown)
+        var arrow = (n.children === null ? n.subfolders !== false : n.children.length)
             ? '<span class="ics-library-arrow' + (n.expanded ? "" : " collapsed") + '" style="cursor:pointer;"></span>'
             : '<span style="display:inline-block;width:16px;"></span>';
         var icon = isRoot ? '<span class="ics-nav-ico ics-nav-ico-drive" style="display:inline-block;width:16px;height:16px;background-size:16px;vertical-align:middle;margin-right:4px;"></span>'
-                          : (n.type === "APP_LIBRARY" ? "🗂 " : "📁 ");
+                          : n.icon ? '<img src="' + SYNO.SDS.iCloudSync.apiUrl("method=drive_icon&account_id=" +
+                                encodeURIComponent(this.accountId) + "&key=" + encodeURIComponent(n.icon)) +
+                                '" style="width:16px;height:16px;vertical-align:middle;margin-right:4px;border-radius:3px;" />'
+                          : "📁 ";
         var count = (!isRoot && n.files) ? Number(n.files).toLocaleString() : "";
         return '<span style="' + indent + 'font-size: 13px; line-height: 22px;' + (isRoot ? "font-weight:600;" : "") + '">' +
             arrow + icon + enc(r.get("name")) + '</span><span style="float: right; color: #999; font-size: 12px; line-height: 22px;">' +
@@ -4478,14 +4491,18 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
     extend: "Ext.Panel",
     isDriveTab: true,
 
+    // part "target": target folder and what happens to local files (like
+    // the photo "Target folder" tab); part "general": check interval
     constructor: function (config) {
         var self = this, T = SYNO.SDS.iCloudSync._T;
         this.accountId = null;
+        this.part = config.part || "general";
+        var isTarget = this.part === "target";
         this.saveBtn = new SYNO.ux.Button({ text: T("common:save"), btnStyle: "blue",
             handler: function () { self.save(); } });
         this.targetField = new SYNO.ux.TextFilter({ name: "drive_target", flex: 1,
             emptyText: T("drive:placeholder_target") });
-        this.browseBtn = new SYNO.ux.Button({ text: T("settings:btn_browse"), style: "margin-left: 8px;",
+        this.browseBtn = new SYNO.ux.Button({ text: T("settings:btn_browse"), margins: "0 0 0 8",
             handler: function () { self._chooseFolder(); } });
         var help = function (key) {
             return { xtype: "displayfield", hideLabel: true,
@@ -4496,22 +4513,14 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
             bodyStyle: "padding: 20px; background: #fff;",
             labelWidth: 140,
             defaults: { anchor: "100%" },
-            items: [
-                { xtype: "syno_fieldset", title: T("drive:section_target"), defaults: { anchor: "100%" }, items: [
+            items: isTarget ? [
+                { xtype: "syno_fieldset", title: T("settings:section_target"), defaults: { anchor: "100%" }, items: [
                     { xtype: "container", fieldLabel: T("drive:label_target"), layout: "hbox",
+                      layoutConfig: { align: "middle" }, height: 32, anchor: "-4",
                       items: [this.targetField, this.browseBtn] },
                     help("drive:help_target")
                 ]},
-                { xtype: "syno_fieldset", title: T("drive:section_sync"), defaults: { anchor: "100%" }, items: [
-                    { xtype: "syno_combobox", fieldLabel: T("drive:label_poll"), name: "drive_poll",
-                      store: new Ext.data.ArrayStore({ fields: ["val", "label"], data: [
-                          [1, T("drive:poll_minute")], [5, T("drive:poll_minutes", [5])],
-                          [15, T("drive:poll_minutes", [15])], [30, T("drive:poll_minutes", [30])],
-                          [60, T("drive:poll_hour")]
-                      ]}),
-                      displayField: "label", valueField: "val",
-                      mode: "local", triggerAction: "all", editable: false, value: 5 },
-                    help("drive:help_poll"),
+                { xtype: "syno_fieldset", title: T("settings:section_files"), defaults: { anchor: "100%" }, items: [
                     { xtype: "syno_combobox", fieldLabel: T("drive:label_remote_delete"), name: "drive_remote_delete",
                       store: new Ext.data.ArrayStore({ fields: ["val", "label"], data: [
                           ["trash", T("drive:remote_delete_trash")],
@@ -4521,10 +4530,22 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
                       mode: "local", triggerAction: "all", editable: false, value: "trash" },
                     help("drive:help_remote_delete")
                 ]}
+            ] : [
+                { xtype: "syno_fieldset", title: T("drive:section_sync"), defaults: { anchor: "100%" }, items: [
+                    { xtype: "syno_combobox", fieldLabel: T("drive:label_poll"), name: "drive_poll",
+                      store: new Ext.data.ArrayStore({ fields: ["val", "label"], data: [
+                          [1, T("drive:poll_minute")], [5, T("drive:poll_minutes", [5])],
+                          [15, T("drive:poll_minutes", [15])], [30, T("drive:poll_minutes", [30])],
+                          [60, T("drive:poll_hour")]
+                      ]}),
+                      displayField: "label", valueField: "val",
+                      mode: "local", triggerAction: "all", editable: false, value: 5 },
+                    help("drive:help_poll")
+                ]}
             ]
         });
         var cfg = Ext.apply({
-            title: T("tab:settings"),
+            title: T(isTarget ? "tab:folder" : "tab:settings"),
             layout: "fit",
             border: false,
             items: [this.form],
@@ -4558,22 +4579,25 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
         this.appWin.apiRequest("drive", { action: "get", account_id: accountId }, function (success, data) {
             if (!success || accountId !== self.accountId) return;
             var s = data.settings || {};
-            self.targetField.setValue(s.target_dir || "");
-            self._field("drive_poll").setValue(s.poll_minutes || 5);
-            self._field("drive_remote_delete").setValue(s.remote_delete || "trash");
+            if (self.part === "target") {
+                self.targetField.setValue(s.target_dir || "");
+                self._field("drive_remote_delete").setValue(s.remote_delete || "trash");
+            } else {
+                self._field("drive_poll").setValue(s.poll_minutes || 5);
+            }
         });
     },
 
+    // Each part sends only its own fields; the handler keeps the others
     save: function () {
         var self = this, T = SYNO.SDS.iCloudSync._T;
+        var values = this.part === "target"
+            ? { target_dir: this.targetField.getValue(), remote_delete: this._field("drive_remote_delete").getValue() }
+            : { poll_minutes: this._field("drive_poll").getValue() };
         this.saveBtn.setDisabled(true);
         this.appWin.apiRequest("drive", {
             action: "set", account_id: this.accountId,
-            settings: Ext.encode({
-                target_dir: this.targetField.getValue(),
-                poll_minutes: this._field("drive_poll").getValue(),
-                remote_delete: this._field("drive_remote_delete").getValue()
-            })
+            settings: Ext.encode(values)
         }, function (success, data, errMsg) {
             self.saveBtn.setDisabled(false);
             if (!success) {

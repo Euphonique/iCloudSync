@@ -11,6 +11,7 @@ Actions:
 """
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -163,6 +164,69 @@ def _overlaps(a, b):
     return a == b or a.startswith(b + os.sep) or b.startswith(a + os.sep)
 
 
+ICON_KEY_RE = re.compile(r"^[A-Za-z0-9._-]{1,150}$")
+
+
+def icon_dir(account_id):
+    return os.path.join(config_manager.get_account_dir(account_id), "drive_icons")
+
+
+def _app_icon(account_id, api, item):
+    """Cache key of an app folder's icon, fetched once from drivews.
+
+    The icon URLs need the iCloud session, so the browser cannot load them
+    itself; api.cgi (method drive_icon) serves the cached file instead.
+    """
+    icons = item.get("icons") or []
+    if item.get("type") != "APP_LIBRARY" or not icons:
+        return None
+    # Small and sharp: a 32/40 px icon for a 16 px slot on HiDPI screens
+    best = min(icons, key=lambda i: (abs((i.get("size") or 0) - 36), i.get("type") != "OSX"))
+    url = best.get("url") or ""
+    m = re.search(r"[?&]id=([^&]+)", url)
+    if not m:
+        return None
+    key = re.sub(r"[^A-Za-z0-9._-]", "_", m.group(1))[:150]
+    path = os.path.join(icon_dir(account_id), key + ".png")
+    if os.path.isfile(path):
+        return key
+    try:
+        r = api.session.get(url, params=api.params, timeout=(10, 20))
+        if r.status_code != 200 or not r.content.startswith(b"\x89PNG"):
+            return None
+        os.makedirs(icon_dir(account_id), exist_ok=True)
+        _write(path, r.content)
+        return key
+    except Exception:
+        return None
+
+
+def _app_folder_contents(drive, folders):
+    """App folders come without file counts, so whether they hold
+    subfolders is unknown. Read them (20 per request) to find out; without
+    subfolders the direct file count is also the exact total."""
+    unknown = {f["id"]: f for f in folders if f["subfolders"] is None}
+    if not unknown:
+        return
+    try:
+        listed = drive.folders(list(unknown))
+    except Exception:
+        return  # the tree keeps the chevron until the folder is opened
+    for fid, listing in listed.items():
+        items = listing.get("items") or []
+        sub = any(it.get("type") in ("FOLDER", "APP_LIBRARY") for it in items)
+        unknown[fid]["subfolders"] = sub
+        if not sub:
+            unknown[fid]["files"] = len(items)
+
+
+def _write(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
 def _list(account_id, account, parent):
     """Subfolders and files of one iCloud Drive folder, with sync state.
 
@@ -176,7 +240,8 @@ def _list(account_id, account, parent):
     if not client.restore_session():
         return _err(303, "Not authenticated")
     try:
-        folder = DriveClient(client.api).folders([parent]).get(parent)
+        drive = DriveClient(client.api)
+        folder = drive.folders([parent]).get(parent)
     except Exception as e:
         return _err(500, "iCloud Drive could not be read: %s" % e)
     if folder is None:
@@ -191,9 +256,14 @@ def _list(account_id, account, parent):
         folders, files = [], []
         for it in folder["items"]:
             if it.get("type") in ("FOLDER", "APP_LIBRARY"):
+                # fileCount counts all files below, directChildrenCount the
+                # direct entries: equal means (almost always) no subfolders.
+                # App folders come without counts -> unknown (None).
+                fc, dc = it.get("fileCount"), it.get("directChildrenCount")
                 folders.append({"id": it["drivewsid"], "name": full_name(it), "type": it["type"],
-                                "files": it.get("fileCount") or 0,
-                                "children": it.get("directChildrenCount", it.get("numberOfItems", 0)) or 0})
+                                "files": fc or 0,
+                                "subfolders": None if fc is None or dc is None else dc != fc,
+                                "icon": _app_icon(account_id, client.api, it)})
             else:
                 row = m.file(it["docwsid"])
                 if row and content_tag(row["etag"]) == content_tag(it.get("etag")):
@@ -204,6 +274,7 @@ def _list(account_id, account, parent):
                               "modified": it.get("dateModified", ""), "state": state})
     finally:
         m.close()
+    _app_folder_contents(drive, folders)
     folders.sort(key=lambda x: (x["type"] != "FOLDER", x["name"].lower()))
     files.sort(key=lambda x: x["name"].lower())
     return {"success": True, "data": {"parent": parent, "folders": folders, "files": files}}
