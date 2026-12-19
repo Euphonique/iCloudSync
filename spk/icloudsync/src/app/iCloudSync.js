@@ -363,6 +363,9 @@ Ext.define("SYNO.SDS.iCloudSync.MainWindow", {
                 ".ics-icon-warn { background: #f0a030; background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'%3E%3Cpath d='M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z'/%3E%3C/svg%3E\"); background-size: 28px; background-repeat: no-repeat; background-position: center; }" +
                 ".ics-icon-idle { background: #b0bec5; background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'%3E%3Cpath d='M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z'/%3E%3C/svg%3E\"); background-size: 28px; background-repeat: no-repeat; background-position: center; }" +
                 "@keyframes ics-spin { from { transform: rotate(0deg); } to { transform: rotate(-360deg); } }" +
+                // Small spinner, e.g. while a Drive folder is fetched
+                ".ics-spinner { display: inline-block; width: 13px; height: 13px; margin: 0 8px -2px 0; border: 2px solid #d5dde6; border-top-color: #057feb; border-radius: 50%; animation: ics-spinner 0.8s linear infinite; }" +
+                "@keyframes ics-spinner { to { transform: rotate(360deg); } }" +
                 ".ics-status-title { font-size: 18px; font-weight: 600; color: #333; line-height: 1.3; }" +
                 ".ics-status-subtitle { font-size: 13px; color: #666; margin-top: 4px; line-height: 1.4; }" +
                 // Overview action buttons
@@ -4339,7 +4342,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
                 self.treeStore.loadData([{ id: "", kind: "loading", name: SYNO.SDS.iCloudSync._T("drive:folders_need_login"), depth: 0 }]);
                 return;
             }
-            self._load(ROOT, function () { self._select(ROOT); });
+            self._select(ROOT);  // loads the root and shows its files
         });
     },
 
@@ -4355,18 +4358,47 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
             if (!success) {
                 SYNO.SDS.iCloudSync._showMsg(SYNO.SDS.iCloudSync._T("overview:status_error"), Ext.util.Format.htmlEncode(errMsg || ""), "error");
                 self._render();
+                if (cb) cb(null);  // lets the file list leave its loading state
                 return;
             }
             node.children = [];
             (data.folders || []).forEach(function (f) {
                 var old = self._nodes[f.id] || {};
-                self._nodes[f.id] = { name: f.name, type: f.type, parent: id, files: f.files, subfolders: f.subfolders, icon: f.icon,
-                                      children: old.children || null, expanded: !!old.expanded };
+                // App folders come without counts: keep what app_info found
+                var known = f.subfolders === null && old.subfolders !== undefined && old.subfolders !== null;
+                self._nodes[f.id] = { name: f.name, type: f.type, parent: id, icon: f.icon,
+                                      files: known ? old.files : f.files,
+                                      subfolders: known ? old.subfolders : f.subfolders,
+                                      children: old.children || null, expanded: !!old.expanded,
+                                      fileCache: old.fileCache };
                 node.children.push(f.id);
             });
             self._render();
+            self._appInfo(id);
             if (cb) cb(data.files || []);
         }, 120000);
+    },
+
+    // Subfolder flag and file count of app folders, fetched after their
+    // parent is shown so the listing itself is not held up
+    _appInfo: function (id) {
+        var self = this, accountId = this.accountId, nodes = this._nodes;
+        var ids = (nodes[id].children || []).filter(function (c) {
+            return nodes[c].subfolders === null && !nodes[c].infoAsked;
+        });
+        if (!ids.length) return;
+        ids.forEach(function (c) { nodes[c].infoAsked = true; });
+        this.appWin.apiRequest("drive", { action: "app_info", account_id: accountId, ids: Ext.encode(ids) },
+            function (success, data) {
+                if (!success || accountId !== self.accountId) return;
+                Ext.iterate(data.folders || {}, function (fid, info) {
+                    var n = self._nodes[fid];
+                    if (!n) return;
+                    n.subfolders = info.subfolders;
+                    if (info.files !== null) n.files = info.files;
+                });
+                self._render();
+            }, 120000);
     },
 
     _expand: function (id) {
@@ -4376,12 +4408,29 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
         else this._render();
     },
 
+    // While a folder is fetched (can take a while) the empty list says so,
+    // instead of "No files", which looked like an empty folder
     _select: function (id) {
-        var self = this, node = this._nodes[id];
+        var self = this, node = this._nodes[id], T = SYNO.SDS.iCloudSync._T;
+        var view = this.fileGrid.getView();
+        var note = function (html) {
+            view.emptyText = '<div style="padding: 20px; color: #999;">' + html + '</div>';
+        };
         this._selected = id;
-        this.fileStore.loadData([]);
+        // A folder seen before shows at once and refreshes in the background
+        if (node.fileCache) {
+            note(T("drive:no_files"));
+            this.fileStore.loadData(node.fileCache);
+        } else {
+            note('<span class="ics-spinner"></span>' + T("drive:loading_files"));
+            this.fileStore.loadData([]);
+        }
         this._load(id, function (files) {
-            if (self._selected === id) self.fileStore.loadData(files);
+            if (self._selected !== id) return;  // another folder was clicked meanwhile
+            if (files) node.fileCache = files;
+            else if (node.fileCache) return;  // keep showing what we had
+            note(T(files ? "drive:no_files" : "drive:load_failed"));
+            self.fileStore.loadData(files || []);
         });
         if (node.children !== null) this._render();
     },

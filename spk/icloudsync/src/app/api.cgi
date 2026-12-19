@@ -61,7 +61,7 @@ GET_ACTIONS = {
     ("move", "status"),
     ("notify", "get"),
     ("immich", "get"), ("immich", "failed"),
-    ("drive", "get"), ("drive", "list"),
+    ("drive", "get"), ("drive", "list"), ("drive", "app_info"),
     ("sync", "status"),
     ("update", "check"),
 }

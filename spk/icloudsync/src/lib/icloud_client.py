@@ -256,12 +256,52 @@ class ICloudClient:
                 logger.info("Session for %s requires re-authentication (2FA/2SA)",
                             self.apple_id)
                 return False
+            self._save_web_cache()
             return True
         except Exception as e:
             self.transient_error = _is_transient_error(e)
             logger.warning("Session restore failed for %s%s", self.apple_id,
                            " (Apple unreachable, will retry)" if self.transient_error else "",
                            exc_info=True)
+            return False
+
+    # --- quick session for UI requests ---
+    # restore_session() validates the session with Apple first (~0.9 s on
+    # every UI click). For quick reads the service URLs and dsid of the last
+    # validation are enough with the stored cookies; callers retry with
+    # restore_session() if Apple refuses.
+
+    def _web_cache_path(self):
+        return os.path.join(self.session_dir, ".web_cache.json")
+
+    def _save_web_cache(self):
+        try:
+            from config_manager import atomic_write_json
+            dsid = (self.api.data.get("dsInfo") or {}).get("dsid")
+            ws = self.api.data.get("webservices")
+            if dsid and ws:
+                atomic_write_json(self._web_cache_path(), {"dsid": dsid, "webservices": ws})
+                os.chmod(self._web_cache_path(), 0o600)
+        except Exception:
+            logger.debug("Could not save the web service cache", exc_info=True)
+
+    def quick_session(self):
+        """Session from stored cookies + cached service URLs, no validation
+        request. False if there is nothing cached."""
+        if not PYICLOUD_AVAILABLE:
+            return False
+        try:
+            import json
+            with open(self._web_cache_path(), "r") as f:
+                cache = json.load(f)
+            api = PyiCloudService(domain="com", apple_id=self.apple_id,
+                                  cookie_directory=self.session_dir, auto_authenticate=False)
+            api.data = {"dsInfo": {"dsid": cache["dsid"]}, "webservices": cache["webservices"]}
+            api._webservices = cache["webservices"]
+            api.params["dsid"] = cache["dsid"]
+            self.api = api
+            return True
+        except Exception:
             return False
 
     def is_authenticated(self):

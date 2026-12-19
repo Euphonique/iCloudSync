@@ -353,6 +353,8 @@ btn_delete_local	=	"Delete after upload"
 last_deleted	=	"{0} local cop(ies) deleted after upload"
 
 [drive]
+loading_files	=	"Fetching folder contents from iCloud…"
+load_failed	=	"The folder could not be read from iCloud."
 checkbox_local_delete	=	"Also delete files in iCloud that were deleted on the NAS"
 help_local_delete	=	"Only in "Both ways". Deleted files go to "Recently Deleted" in iCloud and can be restored there for 30 days. Files changed in iCloud in the meantime, and folders holding unselected or newer items, are kept. Unusually many deletions wait for your confirmation."
 confirm_local_delete_title	=	"Delete in iCloud too?"

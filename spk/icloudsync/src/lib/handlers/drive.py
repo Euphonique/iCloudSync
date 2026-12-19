@@ -5,6 +5,7 @@ Actions:
   get      — Settings, progress of the current/last run and manifest stats
   set      — Save settings (not while a Drive sync runs)
   list     — Subfolders and files of one folder (parent=drivewsid, default root)
+  app_info — Subfolder flag and file count of app folders (ids=JSON list)
   start    — Start a Drive sync in the background (full=1: full scan)
   stop     — Ask a running Drive sync to stop
   confirm_deletes — Release deletions held back by the safety brake
@@ -36,6 +37,12 @@ def handle(params):
         return _get(account_id)
     if action == "set":
         return _set(account_id, params)
+    if action == "app_info":
+        try:
+            ids = json.loads(params.getvalue("ids", "") or "[]")
+        except ValueError:
+            ids = []
+        return _app_info(account_id, account, ids)
     if action == "list":
         return _list(account_id, account, params.getvalue("parent", "").strip())
     if action == "start":
@@ -207,23 +214,44 @@ def _app_icon(account_id, api, item):
         return None
 
 
-def _app_folder_contents(drive, folders):
+class _NotSignedIn(Exception):
+    pass
+
+
+def _quick(account_id, account, fn):
+    """(client, fn(client)) — first with the cached session (no validation
+    request, saves ~0.9 s per click), once more after a full sign-in check
+    if Apple refuses or returns nothing."""
+    import icloud_client
+    client = icloud_client.get_client(account_id, account["apple_id"])
+    if client.quick_session():
+        try:
+            return client, fn(client)
+        except Exception:
+            pass
+    if not client.restore_session():
+        raise _NotSignedIn()
+    return client, fn(client)
+
+
+def _app_info(account_id, account, ids):
     """App folders come without file counts, so whether they hold
     subfolders is unknown. Read them (20 per request) to find out; without
     subfolders the direct file count is also the exact total."""
-    unknown = {f["id"]: f for f in folders if f["subfolders"] is None}
-    if not unknown:
-        return
+    from drive_client import DriveClient
+    ids = [i for i in ids if isinstance(i, str)][:200]
     try:
-        listed = drive.folders(list(unknown))
-    except Exception:
-        return  # the tree keeps the chevron until the folder is opened
+        _client, listed = _quick(account_id, account, lambda c: DriveClient(c.api).folders(ids))
+    except _NotSignedIn:
+        return _err(303, "Not authenticated")
+    except Exception as e:
+        return _err(500, str(e))
+    info = {}
     for fid, listing in listed.items():
         items = listing.get("items") or []
         sub = any(it.get("type") in ("FOLDER", "APP_LIBRARY") for it in items)
-        unknown[fid]["subfolders"] = sub
-        if not sub:
-            unknown[fid]["files"] = len(items)
+        info[fid] = {"subfolders": sub, "files": None if sub else len(items)}
+    return {"success": True, "data": {"folders": info}}
 
 
 def _write(path, data):
@@ -239,19 +267,22 @@ def _list(account_id, account, parent):
     file "state": synced (local copy is current), pending (selected, not
     downloaded yet) or off (folder not selected).
     """
-    import icloud_client
-    from drive_client import ROOT, DriveClient, content_tag, full_name
+    from drive_client import ROOT, content_tag, full_name
     parent = parent or ROOT
-    client = icloud_client.get_client(account_id, account["apple_id"])
-    if not client.restore_session():
-        return _err(303, "Not authenticated")
+
+    def read(client):
+        from drive_client import DriveClient
+        found = DriveClient(client.api).folders([parent]).get(parent)
+        if found is None:
+            raise RuntimeError("This folder could not be read from iCloud Drive")
+        return found
+
     try:
-        drive = DriveClient(client.api)
-        folder = drive.folders([parent]).get(parent)
+        client, folder = _quick(account_id, account, read)
+    except _NotSignedIn:
+        return _err(303, "Not authenticated")
     except Exception as e:
         return _err(500, "iCloud Drive could not be read: %s" % e)
-    if folder is None:
-        return _err(500, "This folder could not be read from iCloud Drive")
     m = DriveManifest(account_id)
     try:
         sel = drive_engine.Selection(config_manager.get_drive_settings(account_id),
@@ -281,7 +312,8 @@ def _list(account_id, account, parent):
                               "state": state})
     finally:
         m.close()
-    _app_folder_contents(drive, folders)
+    # App folders come without counts; the tree asks for them afterwards
+    # (action app_info) so this listing is not held up by 24 more reads
     folders.sort(key=lambda x: (x["type"] != "FOLDER", x["name"].lower()))
     files.sort(key=lambda x: x["name"].lower())
     return {"success": True, "data": {"parent": parent, "folders": folders, "files": files}}

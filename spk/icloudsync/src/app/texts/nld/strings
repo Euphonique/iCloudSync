@@ -356,6 +356,8 @@ btn_delete_local	=	"Na upload verwijderen"
 last_deleted	=	"{0} lokale kopie(ën) na upload verwijderd"
 
 [drive]
+loading_files	=	"Mapinhoud wordt uit iCloud opgehaald…"
+load_failed	=	"De map kon niet uit iCloud worden gelezen."
 checkbox_local_delete	=	"Op de NAS verwijderde bestanden ook in iCloud verwijderen"
 help_local_delete	=	"Alleen bij "In beide richtingen". Verwijderde bestanden gaan in iCloud naar "Recent verwijderd" en kunnen daar 30 dagen worden hersteld. Bestanden die intussen in iCloud zijn gewijzigd en mappen met niet-geselecteerde of nieuwere inhoud blijven behouden. Ongewoon veel verwijderingen wachten op je bevestiging."
 confirm_local_delete_title	=	"Ook in iCloud verwijderen?"

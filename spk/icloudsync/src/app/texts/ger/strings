@@ -353,6 +353,8 @@ btn_delete_local	=	"Nach Upload löschen"
 last_deleted	=	"{0} lokale Kopie(n) nach dem Upload gelöscht"
 
 [drive]
+loading_files	=	"Ordnerinhalt wird aus iCloud abgerufen…"
+load_failed	=	"Der Ordner konnte nicht aus iCloud gelesen werden."
 checkbox_local_delete	=	"Auf dem NAS gelöschte Dateien auch in iCloud löschen"
 help_local_delete	=	"Nur bei „Beidseitig“. Gelöschte Dateien landen in iCloud unter „Zuletzt gelöscht“ und lassen sich dort 30 Tage wiederherstellen. Inzwischen in iCloud geänderte Dateien und Ordner mit nicht ausgewählten oder neueren Inhalten bleiben erhalten. Ungewöhnlich viele Löschungen warten auf deine Bestätigung."
 confirm_local_delete_title	=	"Auch in iCloud löschen?"

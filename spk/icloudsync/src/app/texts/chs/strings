@@ -353,6 +353,8 @@ btn_delete_local	=	"上传后删除"
 last_deleted	=	"上传后已删除 {0} 个本地副本"
 
 [drive]
+loading_files	=	"正在从 iCloud 获取文件夹内容…"
+load_failed	=	"无法从 iCloud 读取该文件夹。"
 checkbox_local_delete	=	"在 NAS 上删除的文件也在 iCloud 中删除"
 help_local_delete	=	"仅限“双向”。删除的文件会进入 iCloud 的“最近删除”，可在 30 天内恢复。其间在 iCloud 中更改过的文件，以及包含未选择或更新内容的文件夹会被保留。数量异常多的删除会等待你的确认。"
 confirm_local_delete_title	=	"也在 iCloud 中删除？"
