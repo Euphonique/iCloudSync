@@ -1,10 +1,12 @@
 [notification]
+drive_brake_title	=	"iCloud Drive: verwijderingen tegengehouden"
+drive_brake_msg	=	"In de iCloud Drive van {0} zijn {1} bestanden verwijderd. Dat zijn er ongewoon veel, daarom staan ze voorlopig nog op de NAS. Open iCloud Sync › iCloud Drive › Status om ze naar de prullenbak te verplaatsen."
 reauth_title	=	"iCloud-sessie verlopen"
 reauth_msg	=	"De iCloud-sessie voor {0} is verlopen. Automatische fotosynchronisatie is gepauzeerd. Open iCloud Sync en meld je opnieuw aan."
 expiring_title	=	"iCloud-sessie verloopt binnenkort"
 expiring_msg	=	"De iCloud-sessie voor {0} verloopt over ongeveer {1} dagen. Meld je tijdig opnieuw aan in iCloud Sync om onderbrekingen van de synchronisatie te voorkomen."
 test_title	=	"Testmelding van iCloud Sync"
-test_msg	=	"Meldingen van iCloud Sync werken. Je krijgt hier een melding wanneer een iCloud-sessie verloopt of binnenkort verloopt."
+test_msg	=	"Meldingen van iCloud Sync werken. Je krijgt hier een melding wanneer een iCloud-sessie verloopt of binnenkort verloopt, en wanneer verwijderingen in iCloud Drive op je bevestiging wachten."
 
 [common]
 details	=	"Details"

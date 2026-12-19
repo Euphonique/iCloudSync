@@ -26,6 +26,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import config_manager
 import icloud_client
+import notifier
 from drive_client import (ROOT, DriveClient, DownloadStopped, TokenExpired,
                           content_tag, folder_id, full_name)
 from drive_manifest import DriveManifest
@@ -742,9 +743,15 @@ class _DriveSync:
             p.warnings.append("%d deletions held back" % count)
             m.set("needs_full", 1)
             m.set("pending_deletes", count)
+            # Otherwise the held-back deletions sit unnoticed in the status
+            apple_id = (config_manager.get_account(self.account_id) or {}).get("apple_id", "")
+            notifier.notify(self.account_id, "drive_brake", "drive_brake_title", "drive_brake_msg",
+                            args=[apple_id, count], throttle_hours=24, apple_id=apple_id)
             return
         m.set("allow_deletes", None)
         m.set("pending_deletes", None)
+        # Deletions went through: the next brake must notify right away
+        notifier.clear_marker(self.account_id, "drive_brake")
         keep = self.settings["remote_delete"] == "keep"
 
         for f in sorted(tops, key=lambda x: (cur.get(x) or "").count("/")):

@@ -17,6 +17,9 @@ LOGGER = logging.getLogger("drive_client")
 ROOT = "FOLDER::com.apple.CloudDocs::root"
 ZONE = "com.apple.CloudDocs"
 _LIST_BATCH = 20
+# CloudKit codes that mean "try again later", not "your token is bad"
+_TRANSIENT_CODES = ("THROTTLED", "TRY_AGAIN_LATER", "SERVICE_UNAVAILABLE", "INTERNAL_ERROR",
+                    "RETRY_LATER", "503", "500")
 _CHUNK = 1024 * 1024
 
 
@@ -122,18 +125,33 @@ class DriveClient:
         raise DriveError("iCloud Drive zone not found")
 
     def _changes_page(self, token, limit=None):
+        """One page of the change feed.
+
+        The code Apple sends for an expired token has not been seen yet, so
+        anything but a temporary server problem counts as one: a full scan
+        recovers from every token state, while raising an error would fail
+        every run from now on. The code is logged so it can be pinned down.
+        """
+        from pyicloud_ipd.exceptions import PyiCloudAPIResponseException, PyiCloudSessionExpiredException
         zone = {"zoneID": {"zoneName": ZONE}, "syncToken": token}
         if limit:
             zone["resultsLimit"] = limit
-        r = self._session.post(self._ck + "/changes/zone", params=self._params,
-                               data=json.dumps({"zones": [zone]}), timeout=(15, 120))
-        z = (r.json().get("zones") or [{}])[0]
-        code = z.get("serverErrorCode")
-        if code:
-            if code in ("CHANGE_TOKEN_EXPIRED", "BAD_REQUEST", "ZONE_NOT_FOUND"):
-                raise TokenExpired("%s: %s" % (code, z.get("reason", "")))
-            raise DriveError("Change feed: %s %s" % (code, z.get("reason", "")))
-        return z
+        try:
+            r = self._session.post(self._ck + "/changes/zone", params=self._params,
+                                   data=json.dumps({"zones": [zone]}), timeout=(15, 120))
+            z = (r.json().get("zones") or [{}])[0]
+            code, reason = z.get("serverErrorCode"), z.get("reason", "")
+        except PyiCloudSessionExpiredException:
+            raise  # a sign-in problem, not a token problem
+        except PyiCloudAPIResponseException as e:
+            code, reason = e.code or "HTTP_ERROR", e.reason
+        if not code:
+            return z
+        if code in _TRANSIENT_CODES:
+            raise DriveError("Change feed temporarily unavailable: %s %s" % (code, reason))
+        LOGGER.warning("Change feed rejected the sync token (%s: %s) — falling back to a full scan",
+                       code, reason)
+        raise TokenExpired("%s: %s" % (code, reason))
 
     def has_changes(self, token):
         """True if anything changed since token (one small request)."""

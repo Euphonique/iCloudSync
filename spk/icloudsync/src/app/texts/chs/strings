@@ -1,10 +1,12 @@
 [notification]
+drive_brake_title	=	"iCloud 云盘：已暂缓删除"
+drive_brake_msg	=	"{0} 的 iCloud 云盘中有 {1} 个文件已被删除。数量异常多，因此暂时仍保留在 NAS 上。请打开 iCloud Sync › iCloud 云盘 › 状态，将它们移到回收站。"
 reauth_title	=	"iCloud 会话已过期"
 reauth_msg	=	"{0} 的 iCloud 会话已过期。自动照片同步已暂停。请重新打开 iCloud 照片同步并重新登录。"
 expiring_title	=	"iCloud 会话即将过期"
 expiring_msg	=	"{0} 的 iCloud 会话将在约 {1} 天后过期。请重新打开 iCloud 照片同步并重新登录，以避免同步中断。"
 test_title	=	"iCloud 照片同步测试通知"
-test_msg	=	"iCloud 照片同步的通知功能正常。当 iCloud 会话已过期或即将过期时，你将在此收到通知。"
+test_msg	=	"iCloud Sync 的通知功能正常。当 iCloud 会话已过期或即将过期，以及 iCloud 云盘中的删除操作等待你确认时，你将在此收到通知。"
 
 [common]
 details	=	"详细信息"

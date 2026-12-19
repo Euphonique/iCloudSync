@@ -1,10 +1,12 @@
 [notification]
+drive_brake_title	=	"iCloud Drive: Löschungen zurückgehalten"
+drive_brake_msg	=	"Im iCloud Drive von {0} wurden {1} Dateien gelöscht. Das sind ungewöhnlich viele, deshalb liegen sie vorerst noch auf dem NAS. Öffne iCloud Sync › iCloud Drive › Status, um sie in den Papierkorb zu verschieben."
 reauth_title	=	"iCloud-Sitzung abgelaufen"
 reauth_msg	=	"Die iCloud-Sitzung für {0} ist abgelaufen. Der automatische Foto-Sync ist pausiert. Bitte öffne iCloud Sync und melde dich erneut an."
 expiring_title	=	"iCloud-Sitzung läuft bald ab"
 expiring_msg	=	"Die iCloud-Sitzung für {0} läuft in ca. {1} Tagen ab. Bitte öffne iCloud Sync und melde dich rechtzeitig erneut an, um Sync-Unterbrechungen zu vermeiden."
 test_title	=	"iCloud Sync Testbenachrichtigung"
-test_msg	=	"Benachrichtigungen von iCloud Sync funktionieren. Du wirst hier informiert, wenn eine iCloud-Sitzung abläuft oder bald abläuft."
+test_msg	=	"Benachrichtigungen von iCloud Sync funktionieren. Du wirst hier informiert, wenn eine iCloud-Sitzung abläuft oder bald abläuft und wenn Löschungen in iCloud Drive auf deine Bestätigung warten."
 
 [common]
 details	=	"Details"

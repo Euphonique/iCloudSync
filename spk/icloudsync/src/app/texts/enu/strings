@@ -1,10 +1,12 @@
 [notification]
+drive_brake_title	=	"iCloud Drive: deletions held back"
+drive_brake_msg	=	"{1} files were deleted in the iCloud Drive of {0}. That is unusually many, so they were kept on the NAS for now. Open iCloud Sync › iCloud Drive › Status to move them to the recycle bin."
 reauth_title	=	"iCloud session expired"
 reauth_msg	=	"The iCloud session for {0} has expired. Automatic photo sync is paused. Please open iCloud Sync and sign in again."
 expiring_title	=	"iCloud session expiring soon"
 expiring_msg	=	"The iCloud session for {0} expires in about {1} days. Please open iCloud Sync and sign in again to avoid sync interruptions."
 test_title	=	"iCloud Sync test notification"
-test_msg	=	"Notifications from iCloud Sync are working. You will be notified here when an iCloud session expires or is about to expire."
+test_msg	=	"Notifications from iCloud Sync are working. You will be notified here when an iCloud session expires or is about to expire, and when iCloud Drive deletions are waiting for your confirmation."
 
 [common]
 details	=	"Details"
