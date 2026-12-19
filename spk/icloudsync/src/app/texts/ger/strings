@@ -39,6 +39,13 @@ log	=	"Protokoll"
 about	=	"Info"
 
 [account]
+import_title	=	"Von iCloud Photo Sync übernehmen"
+import_text	=	"Auf diesem NAS ist iCloud Photo Sync mit {0} eingerichtet. iCloud Sync kann Konten, Foto-Einstellungen, Album-Auswahl, Sync-Datenbank und Immich-Einstellungen übernehmen — bereits synchronisierte Fotos werden nicht erneut geladen."
+import_relogin	=	"Die Apple-Anmeldung lässt sich aus Sicherheitsgründen nicht übernehmen: Melde dich danach einmal neu an (mit Zwei-Faktor-Authentifizierung). Anschließend kannst du iCloud Photo Sync deinstallieren."
+import_running	=	"iCloud Photo Sync läuft noch. Stoppe es zuerst im Paket-Zentrum, damit nicht beide gleichzeitig synchronisieren."
+btn_import	=	"Übernehmen"
+btn_recheck	=	"Erneut prüfen"
+import_done	=	"Fertig. Melde dich jetzt einmal mit deiner Apple-ID an (Kontoseite › „Erneut anmelden“). Danach synchronisiert iCloud Sync deine Fotos im selben Ordner weiter. iCloud Photo Sync kannst du dann deinstallieren."
 services	=	"Dienste"
 services_help	=	"Schalte einen Dienst ab, den du nicht nutzt: Er verschwindet aus der Liste und wird nicht mehr synchronisiert. Dateien auf dem NAS bleiben erhalten."
 service_off	=	"Aus"

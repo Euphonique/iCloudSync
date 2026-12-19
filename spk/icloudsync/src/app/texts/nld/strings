@@ -39,6 +39,13 @@ log	=	"Logboek"
 about	=	"Over"
 
 [account]
+import_title	=	"Overnemen van iCloud Photo Sync"
+import_text	=	"Op deze NAS is iCloud Photo Sync ingesteld met {0}. iCloud Sync kan accounts, foto-instellingen, albumselectie, synchronisatiedatabase en Immich-instellingen overnemen — reeds gesynchroniseerde foto's worden niet opnieuw gedownload."
+import_relogin	=	"Om veiligheidsredenen kan de Apple-aanmelding niet worden overgenomen: meld je daarna één keer opnieuw aan (met tweestapsverificatie). Daarna kun je iCloud Photo Sync verwijderen."
+import_running	=	"iCloud Photo Sync draait nog. Stop het eerst in het Pakketcentrum, zodat ze niet tegelijk synchroniseren."
+btn_import	=	"Overnemen"
+btn_recheck	=	"Opnieuw controleren"
+import_done	=	"Klaar. Meld je nu één keer aan met je Apple ID (accountpagina › "Opnieuw aanmelden"). Daarna synchroniseert iCloud Sync je foto's verder in dezelfde map. iCloud Photo Sync kun je dan verwijderen."
 services	=	"Diensten"
 services_help	=	"Schakel een dienst uit die je niet gebruikt: hij verdwijnt uit de lijst en wordt niet meer gesynchroniseerd. Bestanden op de NAS blijven behouden."
 service_off	=	"Uit"

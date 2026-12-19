@@ -112,7 +112,9 @@ SYNO.SDS.iCloudSync._showMsg = function (title, msg, level) {
 SYNO.SDS.iCloudSync.fmtDate = function (ts) {
     if (!ts || ts <= 0) return "—";
     var d = new Date(ts * 1000);
-    return d.toLocaleDateString("de-DE") + " " + d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    // Always two digits for day and month: 03.08.2026 14:05
+    return d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" }) + " " +
+        d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
 };
 
 // "in 5 min" / "in 2 h 10 min" / a date, for the next scheduled run
@@ -140,6 +142,78 @@ SYNO.SDS.iCloudSync.intervalText = function (hours) {
                  12: "interval_12h", 24: "interval_daily" };
     if (hours === undefined || hours === null) return "—";
     return keys[hours] ? T("settings:" + keys[hours]) : hours + " h";
+};
+
+// --- Write access to a target folder ---
+// The package user needs read/write on the share. Its own scripts cannot
+// grant that (they do not run as root), but the DSM admin using this app
+// can: the same API call Control Panel › Shared Folder › Permissions makes.
+
+SYNO.SDS.iCloudSync.dsmUser = function () {
+    try { var u = _S("user"); if (u) return u; } catch (e) {}
+    return "";
+};
+
+SYNO.SDS.iCloudSync.grantShare = function (share, cb) {
+    Ext.Ajax.request({
+        url: "/webapi/entry.cgi",
+        method: "POST",
+        headers: { "X-SYNO-TOKEN": SYNO.SDS.iCloudSync.synoToken() },
+        params: {
+            api: "SYNO.Core.Share.Permission", version: 1, method: "set",
+            name: Ext.encode(share),
+            user_group_type: Ext.encode("system"),
+            permissions: Ext.encode([{ name: "iCloudSync", is_readonly: false, is_writable: true,
+                                       is_deny: false, is_custom: false }])
+        },
+        success: function (r) {
+            var ok = false;
+            try { ok = !!Ext.decode(r.responseText).success; } catch (e) {}
+            cb(ok);
+        },
+        failure: function () { cb(false); }
+    });
+};
+
+SYNO.SDS.iCloudSync.showNotWritable = function (path, data) {
+    var T = SYNO.SDS.iCloudSync._T, enc = Ext.util.Format.htmlEncode;
+    SYNO.SDS.iCloudSync._showDialog({
+        title: T("settings:path_not_writable_title"),
+        msg: data && data.no_acl_fs
+            ? T("settings:path_not_writable_no_acl", [enc(path), enc(data.fstype || "?")])
+            : T("settings:path_not_writable_acl", [enc(path)]),
+        level: "error", width: 560, height: 320
+    });
+};
+
+// Check a target folder; if the package user cannot write there, grant it
+// access to the share and check again. Explains the manual way only if
+// that fails too (not an admin, or a drive without permissions like exFAT).
+// cb(ok) is optional.
+SYNO.SDS.iCloudSync.ensureWritable = function (appWin, path, cb) {
+    cb = cb || function () {};
+    if (!path) return cb(false);
+    var check = function (next) {
+        appWin.apiRequest("config", { action: "validate_path", path: path,
+                                      dsm_user: SYNO.SDS.iCloudSync.dsmUser() }, function (ok, data) {
+            next(ok && data ? data : null);
+        });
+    };
+    check(function (data) {
+        if (!data) return cb(false);
+        if (data.writable) return cb(true);
+        if (!data.share || data.no_acl_fs) {
+            SYNO.SDS.iCloudSync.showNotWritable(path, data);
+            return cb(false);
+        }
+        SYNO.SDS.iCloudSync.grantShare(data.share, function () {
+            check(function (again) {
+                if (again && again.writable) return cb(true);
+                SYNO.SDS.iCloudSync.showNotWritable(path, again || data);
+                cb(false);
+            });
+        });
+    });
 };
 
 // DSM's Content-Security-Policy blocks inline onclick attributes. HTML
@@ -3124,36 +3198,7 @@ Ext.define("SYNO.SDS.iCloudSync.SyncSettings", {
     },
 
     _validateTargetPath: function (path) {
-        if (!path) return;
-        var self = this;
-        this.appWin.apiRequest("config", {
-            action: "validate_path",
-            path: path,
-            dsm_user: this._getDsmUser()
-        }, function (success, data) {
-            if (!success || !data) return;
-            if (data.writable) return;
-
-            var title = SYNO.SDS.iCloudSync._T("settings:path_not_writable_title");
-            var msg;
-            if (data.no_acl_fs) {
-                msg = SYNO.SDS.iCloudSync._T("settings:path_not_writable_no_acl", [
-                    Ext.util.Format.htmlEncode(path),
-                    Ext.util.Format.htmlEncode(data.fstype || "?")
-                ]);
-            } else {
-                msg = SYNO.SDS.iCloudSync._T("settings:path_not_writable_acl", [
-                    Ext.util.Format.htmlEncode(path)
-                ]);
-            }
-            SYNO.SDS.iCloudSync._showDialog({
-                title: title,
-                msg: msg,
-                level: "error",
-                width: 560,
-                height: 320
-            });
-        });
+        SYNO.SDS.iCloudSync.ensureWritable(this.appWin, path);
     },
 
     _field: function (name) {
@@ -3822,7 +3867,7 @@ Ext.define("SYNO.SDS.iCloudSync.ImmichSettings", {
         var html = "";
         var mode = this._field("immich_mode").getValue();
         if (mode === "upload" && state.last_upload_at) {
-            html = T("immich:last_upload", [enc(new Date(state.last_upload_at * 1000).toLocaleString()),
+            html = T("immich:last_upload", [enc(SYNO.SDS.iCloudSync.fmtDate(state.last_upload_at)),
                 state.uploaded || 0, state.duplicates || 0, state.failed || 0]);
             if (state.favorited || state.located) {
                 html += "<br>" + T("immich:last_extras", [state.favorited || 0, state.located || 0]);
@@ -3834,7 +3879,7 @@ Ext.define("SYNO.SDS.iCloudSync.ImmichSettings", {
                 html += '<br><span style="color:#c00;">' + enc(state.upload_error) + '</span>';
             }
         } else if (mode === "scan" && state.last_scan_at) {
-            var when = new Date(state.last_scan_at * 1000).toLocaleString();
+            var when = SYNO.SDS.iCloudSync.fmtDate(state.last_scan_at);
             html = state.last_scan_ok
                 ? T("immich:last_scan_ok", [enc(when)])
                 : '<span style="color:#c00;">' + T("immich:last_scan_failed", [enc(when), enc(state.last_scan_error || "")]) + '</span>';
@@ -4836,7 +4881,10 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
                 listeners: {
                     choose: function (ch, path) {
                         var p = (path && path.path) ? path.path : (typeof path === "string" ? path : "");
-                        if (p) self.targetField.setValue(p.charAt(0) === "/" ? p : "/" + p);
+                        if (p) {
+                            self.targetField.setValue(p.charAt(0) === "/" ? p : "/" + p);
+                            SYNO.SDS.iCloudSync.ensureWritable(self.appWin, self.targetField.getValue());
+                        }
                         ch.close();
                     }
                 }
@@ -4872,6 +4920,8 @@ Ext.define("SYNO.SDS.iCloudSync.AccountTab", {
         this.callParent([cfg]);
         SYNO.SDS.iCloudSync._bindActions(this, function (action) {
             if (action === "reauth") SYNO.SDS.iCloudSync.triggerReauth();
+            else if (action === "import") self.runImport();
+            else if (action === "recheck") self.clearAccount();
             else SYNO.SDS.iCloudSync.toggleService(action);
         });
     },
@@ -4881,15 +4931,63 @@ Ext.define("SYNO.SDS.iCloudSync.AccountTab", {
         if (this.isVisible()) this.refresh();
     },
 
-    clearAccount: function () {
+    _emptyHtml: function () {
         var T = SYNO.SDS.iCloudSync._T;
+        return '<div style="text-align: center; padding: 60px 20px 30px; color: #999;">' +
+            '<div style="font-size: 48px; margin-bottom: 16px;">☁</div>' +
+            '<h2 style="color: #555; margin-bottom: 8px;">' + T("app:title") + '</h2>' +
+            '<p>' + T("overview:empty_subtitle") + '</p></div>';
+    },
+
+    // No account yet: offer the import, but only if iCloud Photo Sync's
+    // data is there — new users never see it
+    clearAccount: function () {
+        var self = this;
         this.accountData = null;
-        if (this.body) {
-            this.body.update('<div style="text-align: center; padding: 60px 20px; color: #999;">' +
-                '<div style="font-size: 48px; margin-bottom: 16px;">☁</div>' +
-                '<h2 style="color: #555; margin-bottom: 8px;">' + T("app:title") + '</h2>' +
-                '<p>' + T("overview:empty_subtitle") + '</p></div>');
-        }
+        if (!this.body) return;
+        this.body.update(this._emptyHtml());
+        this.appWin.apiRequest("migrate", { action: "check" }, function (success, data) {
+            if (!success || !data.available || self.accountData) return;
+            self._showImport(data);
+        });
+    },
+
+    _showImport: function (data) {
+        var T = SYNO.SDS.iCloudSync._T, enc = Ext.util.Format.htmlEncode;
+        var ids = (data.accounts || []).map(function (a) { return "<b>" + enc(a.apple_id) + "</b>"; }).join(", ");
+        var action = data.running
+            ? '<div style="color:#b8860b; margin-top: 12px;">' + T("account:import_running") + '</div>' +
+              '<div style="margin-top: 12px;"><a href="#" class="ics-ov-action-btn ics-btn-blue ics-btn-disabled">' +
+              T("account:btn_import") + '</a> <a href="#" class="ics-ov-action-btn ics-act" data-ics="recheck">' +
+              T("account:btn_recheck") + '</a></div>'
+            : '<div style="margin-top: 12px;"><a href="#" class="ics-ov-action-btn ics-btn-blue ics-act" data-ics="import">' +
+              T("account:btn_import") + '</a></div>';
+        this.body.update(this._emptyHtml() +
+            '<div style="padding: 0 20px 20px;"><div class="ics-card" style="max-width: 720px; margin: 0 auto;">' +
+            '<div class="ics-card-title">' + T("account:import_title") + '</div>' +
+            '<div style="font-size: 13px; color: #555; line-height: 1.6;">' + T("account:import_text", [ids]) +
+            '<br>' + T("account:import_relogin") + '</div>' + action + '</div></div>');
+    },
+
+    runImport: function () {
+        var self = this, T = SYNO.SDS.iCloudSync._T;
+        this.appWin.apiRequest("migrate", { action: "run" }, function (success, data, errMsg) {
+            if (!success) {
+                SYNO.SDS.iCloudSync._showMsg(T("overview:status_error"), Ext.util.Format.htmlEncode(errMsg || ""), "error");
+                self.clearAccount();
+                return;
+            }
+            SYNO.SDS.iCloudSync._showMsg(T("account:import_title"), T("account:import_done"), "info");
+            self.appWin.accountList.refreshAccounts();
+            self.appWin.loadStatus();
+            // iCloud Photo Sync's folder belonged to its own user: give ours
+            // write access too (data-share only covers the default share)
+            (data.accounts || []).forEach(function (a) {
+                self.appWin.apiRequest("config", { action: "get", account_id: a.id }, function (ok, cfg) {
+                    if (ok && cfg && cfg.target_dir) SYNO.SDS.iCloudSync.ensureWritable(self.appWin, cfg.target_dir);
+                });
+            });
+        }, 120000);
     },
 
     refresh: function () {

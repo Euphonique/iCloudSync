@@ -39,6 +39,13 @@ log	=	"日志"
 about	=	"关于"
 
 [account]
+import_title	=	"从 iCloud Photo Sync 迁移"
+import_text	=	"此 NAS 上已安装 iCloud Photo Sync，并设置了 {0}。iCloud Sync 可以迁移其账户、照片设置、相簿选择、同步数据库和 Immich 设置——已同步的照片不会重新下载。"
+import_relogin	=	"出于安全原因，Apple 登录无法迁移：之后请重新登录一次（使用双重认证）。然后即可卸载 iCloud Photo Sync。"
+import_running	=	"iCloud Photo Sync 仍在运行。请先在套件中心将其停止，以免两者同时同步。"
+btn_import	=	"迁移"
+btn_recheck	=	"重新检查"
+import_done	=	"完成。现在请使用你的 Apple ID 登录一次（账户页面 › “重新登录”）。之后 iCloud Sync 会在同一文件夹中继续同步你的照片。然后你可以卸载 iCloud Photo Sync。"
 services	=	"服务"
 services_help	=	"关闭不使用的服务：它会从列表中消失并停止同步。NAS 上已有的文件会保留。"
 service_off	=	"关闭"

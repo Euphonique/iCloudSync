@@ -39,6 +39,13 @@ log	=	"Log"
 about	=	"About"
 
 [account]
+import_title	=	"Take over from iCloud Photo Sync"
+import_text	=	"iCloud Photo Sync is installed on this NAS with {0}. iCloud Sync can take over its accounts, photo settings, album selection, sync database and Immich settings — photos already synced are not downloaded again."
+import_relogin	=	"For security reasons the Apple sign-in cannot be taken over: afterwards, sign in once (with two-factor authentication). Then uninstall iCloud Photo Sync."
+import_running	=	"iCloud Photo Sync is still running. Stop it in Package Center first, so it does not sync at the same time."
+btn_import	=	"Take over"
+btn_recheck	=	"Check again"
+import_done	=	"Done. Now sign in once with your Apple ID (account page › "Sign in again"). After that, photos continue to sync in the same folder. You can then uninstall iCloud Photo Sync."
 services	=	"Services"
 services_help	=	"Switch off a service you do not use: it disappears from the list and no longer syncs. Files already on the NAS stay."
 service_off	=	"Off"
