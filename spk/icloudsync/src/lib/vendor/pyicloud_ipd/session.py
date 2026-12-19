@@ -3,6 +3,7 @@ import inspect
 import json
 import logging
 import os
+import threading
 
 from requests import Session
 
@@ -84,10 +85,16 @@ class PyiCloudSession(Session):
             if response.headers.get(header):
                 self.service.session_data[value] = response.headers.get(header)
 
+        # Written to a temp file and swapped in with os.replace: every
+        # request saves here, and a reader in another process (scheduler,
+        # UI handler, Drive sync) must never see a truncated file — that
+        # reads as a lost session and forces a new sign-in.
+        tmp_suffix = ".%d.%d.tmp" % (os.getpid(), threading.get_ident())
         try:
             os.makedirs(os.path.dirname(self.service.session_path),
                         mode=0o700, exist_ok=True)
-            with open(self.service.session_path, "w", encoding="utf-8") as f:
+            tmp = self.service.session_path + tmp_suffix
+            with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(self.service.session_data, f)
                 f.flush()
                 try:
@@ -95,20 +102,23 @@ class PyiCloudSession(Session):
                 except OSError:
                     pass
             try:
-                os.chmod(self.service.session_path, 0o600)
+                os.chmod(tmp, 0o600)
             except OSError:
                 pass
+            os.replace(tmp, self.service.session_path)
         except Exception:
             LOGGER.warning("Failed to save session data to %s",
                            self.service.session_path, exc_info=True)
 
         # Save cookies
         try:
-            self.cookies.save(ignore_discard=True, ignore_expires=True)
+            tmp = self.cookies.filename + tmp_suffix
+            self.cookies.save(tmp, ignore_discard=True, ignore_expires=True)
             try:
-                os.chmod(self.cookies.filename, 0o600)
+                os.chmod(tmp, 0o600)
             except OSError:
                 pass
+            os.replace(tmp, self.cookies.filename)
         except Exception:
             LOGGER.warning("Failed to save cookies to %s",
                            self.cookies.filename, exc_info=True)

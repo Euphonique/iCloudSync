@@ -493,6 +493,48 @@ def save_immich_state(account_id, state):
     atomic_write_json(os.path.join(get_account_dir(account_id), "immich_state.json"), state)
 
 
+DRIVE_REMOTE_DELETE = ("trash", "keep")
+
+
+def get_drive_settings(account_id):
+    """iCloud Drive settings of an account (drive.json).
+
+    Selection works like selective sync in Synology Drive: `root` is the
+    tick of the whole Drive (files directly in it follow it), `marks` maps
+    a folder's drivewsid to {"on": bool, "ancestors": [drivewsid, …]}. A
+    folder is synced if the nearest marked level (itself or an ancestor)
+    is on; the ancestors let the sync reach a ticked folder inside an
+    unticked one.
+    """
+    settings = {"enabled": False, "target_dir": "",
+                "root": True, "marks": {},
+                # deleted in iCloud -> local recycle bin, or keep local copy
+                "remote_delete": "trash",
+                "poll_minutes": 5}
+    saved = {}
+    try:
+        with open(os.path.join(get_account_dir(account_id), "drive.json"), "r") as f:
+            saved = json.load(f)
+        settings.update({k: v for k, v in saved.items() if k in settings})
+    except (FileNotFoundError, json.JSONDecodeError):
+        pass
+    if "marks" not in saved and saved.get("selection") == "selected":
+        # Stage-1 beta format: ticked top-level folders only
+        settings["root"] = False
+        settings["marks"] = {fid: {"on": True, "ancestors": []}
+                             for fid in saved.get("selected") or []}
+    if not isinstance(settings["marks"], dict):
+        settings["marks"] = {}
+    if settings["remote_delete"] not in DRIVE_REMOTE_DELETE:
+        settings["remote_delete"] = "trash"
+    return settings
+
+
+def save_drive_settings(account_id, settings):
+    os.makedirs(get_account_dir(account_id), exist_ok=True)
+    atomic_write_json(os.path.join(get_account_dir(account_id), "drive.json"), settings, indent=2)
+
+
 def save_sync_config(account_id, config):
     """Save sync configuration for an account."""
     os.makedirs(get_account_dir(account_id), exist_ok=True)

@@ -55,6 +55,7 @@ try:
     import log_utils
     import notifier
     import sync_engine
+    import drive_engine
 except Exception as _e:
     _record_startup_failure(_e)
     raise
@@ -188,6 +189,50 @@ def _run_account(account_id):
             _running.pop(account_id, None)
 
 
+_drive_running = {}    # account_id -> Thread
+_drive_last_poll = {}  # account_id -> time of the last feed check
+
+
+def _drive_check(account_id):
+    """Ask the change feed; run a Drive sync only if something changed."""
+    try:
+        if drive_engine.poll(account_id):
+            LOGGER.info("Drive changes for account %s — starting Drive sync", account_id)
+            drive_engine.run_drive(account_id)
+    except Exception:
+        LOGGER.exception("Drive check failed for account %s", account_id)
+    finally:
+        with _running_lock:
+            _drive_running.pop(account_id, None)
+
+
+def _maybe_drive(account_id):
+    settings = config_manager.get_drive_settings(account_id)
+    # Like photos: nothing runs on its own before the first manual run
+    if not settings["enabled"] or not drive_engine.first_run_done(account_id):
+        return
+    try:
+        interval = max(1, int(settings.get("poll_minutes", 5))) * 60
+    except (TypeError, ValueError):
+        interval = 300
+    if time.time() - _drive_last_poll.get(account_id, 0) < interval:
+        return
+    with _running_lock:
+        if account_id in _drive_running:
+            return
+        _drive_last_poll[account_id] = time.time()
+        # The Drive status page shows "next check" from this file's mtime
+        try:
+            with open(os.path.join(config_manager.get_account_dir(account_id), ".drive_last_poll"), "w") as f:
+                f.write(str(int(time.time())))
+        except OSError:
+            pass
+        t = threading.Thread(target=_drive_check, args=(account_id,),
+                             name="drive-%s" % account_id, daemon=True)
+        _drive_running[account_id] = t
+        t.start()
+
+
 _last_log_trim = 0
 
 
@@ -221,6 +266,12 @@ def _tick():
         if acc.get("status") != "authenticated":
             continue
         account_id = acc["id"]
+        try:
+            _maybe_drive(account_id)
+        except Exception:
+            LOGGER.exception("Drive scheduling failed for %s", account_id)
+        if acc.get("photos_enabled", True) is False:
+            continue
         with _running_lock:
             if account_id in _running:
                 continue
@@ -258,12 +309,18 @@ def main():
     # instead of being killed mid-write by SIGKILL.
     with _running_lock:
         running_ids = list(_running.keys())
-        threads = list(_running.values())
+        drive_ids = list(_drive_running.keys())
+        threads = list(_running.values()) + list(_drive_running.values())
     for aid in running_ids:
         try:
             sync_engine.request_stop(aid)
         except Exception:
             LOGGER.exception("request_stop failed for %s", aid)
+    for aid in drive_ids:
+        try:
+            drive_engine.request_stop(aid)
+        except Exception:
+            LOGGER.exception("Drive request_stop failed for %s", aid)
     for t in threads:
         t.join(timeout=3)
 

@@ -99,6 +99,54 @@ SYNO.SDS.iCloudSync._showMsg = function (title, msg, level) {
     });
 };
 
+// Date of a sync as shown on the status pages (unix seconds)
+SYNO.SDS.iCloudSync.fmtDate = function (ts) {
+    if (!ts || ts <= 0) return "—";
+    var d = new Date(ts * 1000);
+    return d.toLocaleDateString("de-DE") + " " + d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+};
+
+// "in 5 min" / "in 2 h 10 min" / a date, for the next scheduled run
+SYNO.SDS.iCloudSync.whenText = function (ts) {
+    var T = SYNO.SDS.iCloudSync._T;
+    var diff = ts - Math.floor(Date.now() / 1000);
+    if (diff <= 60) return T("overview:timing_soon");
+    if (diff < 3600) return T("overview:timing_minutes", [Math.round(diff / 60)]);
+    if (diff < 86400) return T("overview:timing_hours", [Math.floor(diff / 3600), Math.round((diff % 3600) / 60)]);
+    return SYNO.SDS.iCloudSync.fmtDate(ts);
+};
+
+// Status-card progress bar, as on the photo status page
+SYNO.SDS.iCloudSync.progressHtml = function (pct, text) {
+    return '<div style="margin:8px 0;">' +
+        '<div style="background:#e5e7eb;border-radius:4px;height:8px;overflow:hidden;">' +
+        '<div style="background:#2a84ff;height:100%;width:' + pct + '%;transition:width .3s;"></div></div>' +
+        '<div style="font-size:12px;color:#888;margin-top:4px;">' + text + '</div></div>';
+};
+
+// Photo sync interval (hours, 0 = manual) as shown in the settings
+SYNO.SDS.iCloudSync.intervalText = function (hours) {
+    var T = SYNO.SDS.iCloudSync._T;
+    var keys = { 0: "interval_manual", 1: "interval_hourly", 3: "interval_3h", 6: "interval_6h",
+                 12: "interval_12h", 24: "interval_daily" };
+    if (hours === undefined || hours === null) return "—";
+    return keys[hours] ? T("settings:" + keys[hours]) : hours + " h";
+};
+
+// DSM's Content-Security-Policy blocks inline onclick attributes. HTML
+// rendered through body.update() marks clickable elements with
+// class="ics-act" data-ics="<action>" instead, and this routes their clicks.
+SYNO.SDS.iCloudSync._bindActions = function (panel, handler) {
+    panel.on("afterrender", function () {
+        panel.body.on("click", function (e) {
+            var t = e.getTarget(".ics-act");
+            if (!t || /ics-btn-disabled/.test(t.className)) return;
+            e.preventDefault();
+            handler(t.getAttribute("data-ics"));
+        });
+    }, panel, { single: true });
+};
+
 // DSM does not authenticate /webman/3rdparty/ CGIs on its own; api.cgi checks
 // the session via authenticate.cgi, which needs the SynoToken when CSRF
 // protection is enabled (#77). Ajax requests carry it as X-SYNO-TOKEN header,
@@ -217,6 +265,18 @@ Ext.define("SYNO.SDS.iCloudSync.MainWindow", {
                 ".ics-account-item:hover { background: #f4f8fc; border-color: #e0e5eb; }" +
                 ".x-view-selected .ics-account-item, .ics-account-item.x-view-selected { background: #e3eefa !important; border-color: #c4d8f0 !important; }" +
                 ".ics-acct-name { flex: 1; font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #333; }" +
+                // Navigation: services under an account, global pages below a line
+                ".ics-nav-item { display: flex; align-items: center; gap: 10px; padding: 7px 14px; margin: 2px 2px 2px 8px; cursor: pointer; border-radius: 8px; border: 1px solid transparent; font-size: 13px; color: #333; }" +
+                ".ics-nav-item:hover { background: #f4f8fc; border-color: #e0e5eb; }" +
+                ".ics-nav-sub { margin-left: 30px; }" +
+                ".x-view-selected.ics-nav-item { background: #e3eefa !important; border-color: #c4d8f0 !important; }" +
+                ".ics-nav-sep { height: 1px; background: #e0e5eb; margin: 10px 14px; }" +
+                ".ics-nav-ico { width: 18px; height: 18px; flex-shrink: 0; background-size: 18px; background-repeat: no-repeat; background-position: center; }" +
+                ".ics-nav-ico-photos { background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23057feb'%3E%3Cpath d='M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z'/%3E%3C/svg%3E\"); }" +
+                ".ics-nav-ico-drive { background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23057feb'%3E%3Cpath d='M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z'/%3E%3C/svg%3E\"); }" +
+                ".ics-nav-ico-notify { background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%238a949e'%3E%3Cpath d='M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z'/%3E%3C/svg%3E\"); }" +
+                ".ics-nav-ico-log { background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%238a949e'%3E%3Cpath d='M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z'/%3E%3C/svg%3E\"); }" +
+                ".ics-nav-ico-about { background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%238a949e'%3E%3Cpath d='M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z'/%3E%3C/svg%3E\"); }" +
                 // iCloud icon in account list
                 ".ics-acct-icon { width: 32px; height: 32px; flex-shrink: 0; background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23057feb'%3E%3Cpath d='M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z'/%3E%3C/svg%3E\"); background-size: 28px; background-repeat: no-repeat; background-position: center; }" +
                 // Status badges (green dot = ok, red = error, orange = warning)
@@ -379,99 +439,135 @@ Ext.define("SYNO.SDS.iCloudSync.MainWindow", {
     }
 });
 
-// --- Account List (West Panel) ---
+// --- Navigation (West Panel): accounts, their services, global pages ---
 Ext.define("SYNO.SDS.iCloudSync.AccountList", {
     extend: "Ext.Panel",
 
     constructor: function (config) {
-        var self = this;
+        var self = this, T = SYNO.SDS.iCloudSync._T;
+        this.accounts = [];
+        this.current = null;  // {kind, accountId}
 
-        this.accountStore = new Ext.data.JsonStore({
-            fields: ["id", "apple_id", "status", "photo_count"],
+        this.navStore = new Ext.data.JsonStore({
+            fields: ["key", "kind", "account_id", "label", "status"],
             data: []
         });
 
         this.dataView = new Ext.DataView({
-            store: this.accountStore,
+            store: this.navStore,
             tpl: new Ext.XTemplate(
                 '<tpl for=".">',
-                '<div class="ics-account-item x-view-item">',
+                '<tpl if="kind == \'account\'">',
+                '<div class="ics-nav-row ics-account-item x-view-item">',
                 '<div class="ics-acct-icon"></div>',
-                '<div class="ics-acct-name">{apple_id:htmlEncode}</div>',
+                '<div class="ics-acct-name">{label:htmlEncode}</div>',
                 '<tpl if="status == \'authenticated\'"><div class="ics-acct-badge ics-acct-badge-ok"></div></tpl>',
                 '<tpl if="status == \'re_auth_needed\'"><div class="ics-acct-badge ics-acct-badge-err"></div></tpl>',
                 '<tpl if="status == \'pending_2fa\'"><div class="ics-acct-badge ics-acct-badge-warn"></div></tpl>',
-                '</div>',
+                '</div></tpl>',
+                '<tpl if="kind == \'photos\' || kind == \'drive\'">',
+                '<div class="ics-nav-row ics-nav-item ics-nav-sub x-view-item"><span class="ics-nav-ico ics-nav-ico-{kind}"></span>{label:htmlEncode}</div>',
+                '</tpl>',
+                '<tpl if="kind == \'sep\'"><div class="ics-nav-row ics-nav-sep"></div></tpl>',
+                '<tpl if="kind == \'empty\'"><div class="ics-nav-row" style="padding: 20px; text-align: center; color: #999;">{label}</div></tpl>',
+                '<tpl if="kind == \'notify\' || kind == \'log\' || kind == \'about\'">',
+                '<div class="ics-nav-row ics-nav-item x-view-item"><span class="ics-nav-ico ics-nav-ico-{kind}"></span>{label:htmlEncode}</div>',
+                '</tpl>',
                 '</tpl>'
             ),
-            itemSelector: "div.ics-account-item",
+            itemSelector: "div.ics-nav-row",
             singleSelect: true,
             autoScroll: true,
-            emptyText: '<div style="padding: 20px; text-align: center; color: #999;">' + SYNO.SDS.iCloudSync._T("account:empty_list") + '</div>',
             listeners: {
                 click: function (view, idx) {
-                    var record = self.accountStore.getAt(idx);
-                    if (record) {
-                        self.selectedAccount = record;
-                        self.appWin.detailPanel.loadAccount(record.data);
-                        self.enableRemoveBtn(true);
+                    var r = self.navStore.getAt(idx);
+                    if (!r || r.get("kind") === "sep" || r.get("kind") === "empty") {
+                        self._markSelected();
+                        return;
                     }
+                    self.select(r.get("kind"), r.get("account_id"));
                 }
             }
         });
 
-        this.selectedAccount = null;
-
         // Cloud Sync style toolbar: wide blue "+" and smaller settings-style "−"
         this.addBtn = new SYNO.ux.Button({
-            itemId: "createConnection",
-            text: "+",
-            flex: 2,
-            height: 28,
+            itemId: "createConnection", text: "+", flex: 2, height: 28,
             cls: "syno-ux-button-blue",
             handler: function () { self.onAddAccount(); }
         });
-
         this.removeBtn = new SYNO.ux.Button({
-            itemId: "removeConnection",
-            text: "\u2212",
-            flex: 1,
-            height: 28,
-            disabled: true,
+            itemId: "removeConnection", text: "−", flex: 1, height: 28, disabled: true,
             handler: function () { self.onRemoveAccount(); }
         });
-
         this.toolbarPanel = new Ext.Panel({
-            region: "north",
-            height: 46,
-            border: false,
-            layout: {type: "hbox"},
+            region: "north", height: 46, border: false,
+            layout: { type: "hbox" },
             bodyStyle: "padding: 8px 8px; background: #fff; border-bottom: 1px solid #e0e5eb;",
-            items: [this.addBtn, {xtype: "spacer", width: 6}, this.removeBtn]
+            items: [this.addBtn, { xtype: "spacer", width: 6 }, this.removeBtn]
         });
 
         var cfg = Ext.apply({
-            region: "west",
-            width: 250,
-            split: true,
-            collapsible: false,
-            layout: "border",
-            border: false,
-            cls: "ics-west-panel",
-            items: [
-                this.toolbarPanel,
-            {
-                region: "center",
-                layout: "fit",
-                border: false,
-                items: [this.dataView]
-            }]
+            region: "west", width: 250, split: true, collapsible: false,
+            layout: "border", border: false, cls: "ics-west-panel",
+            items: [this.toolbarPanel, { region: "center", layout: "fit", border: false, items: [this.dataView] }]
         }, config);
-
         delete cfg.appWin;
         this.appWin = config.appWin;
         this.callParent([cfg]);
+    },
 
+    _account: function (id) {
+        for (var i = 0; i < this.accounts.length; i++) {
+            if (this.accounts[i].id === id) return this.accounts[i];
+        }
+        return null;
+    },
+
+    _rows: function () {
+        var T = SYNO.SDS.iCloudSync._T, rows = [];
+        if (!this.accounts.length) {
+            rows.push({ key: "empty", kind: "empty", label: T("account:empty_list") });
+        }
+        this.accounts.forEach(function (a) {
+            var sv = a.services || { photos: true, drive: false };
+            rows.push({ key: "account:" + a.id, kind: "account", account_id: a.id, label: a.apple_id, status: a.status });
+            if (sv.photos) rows.push({ key: "photos:" + a.id, kind: "photos", account_id: a.id, label: T("nav:photos") });
+            if (sv.drive) rows.push({ key: "drive:" + a.id, kind: "drive", account_id: a.id, label: T("nav:drive") });
+        });
+        rows.push({ key: "sep", kind: "sep" });
+        rows.push({ key: "notify", kind: "notify", label: T("nav:notifications") });
+        rows.push({ key: "log", kind: "log", label: T("tab:log") });
+        rows.push({ key: "about", kind: "about", label: T("tab:about") });
+        return rows;
+    },
+
+    _markSelected: function () {
+        if (!this.current) return;
+        var c = this.current;
+        var key = (c.kind === "account" || c.kind === "photos" || c.kind === "drive") ? c.kind + ":" + c.accountId : c.kind;
+        var idx = this.navStore.findExact("key", key);
+        if (idx >= 0) this.dataView.select(idx);
+        else this.dataView.clearSelections();
+    },
+
+    // kind: account | photos | drive (with accountId) or notify | log | about
+    select: function (kind, accountId) {
+        var dp = this.appWin.detailPanel;
+        var prev = this.current && this.current.accountId;
+        if (accountId) {
+            var acc = this._account(accountId);
+            if (!acc) return;
+            if (accountId !== prev || this._reload) dp.loadAccount(acc);
+            this._reload = false;
+        } else if (!this.accounts.length) {
+            dp.clearAccount();
+        }
+        // Global pages keep the account in mind for when the user comes back
+        this.current = { kind: kind, accountId: accountId || (this.current && this.current.accountId) || null };
+        this._markSelected();
+        this.enableRemoveBtn(!!accountId);
+        dp.showView(kind);
     },
 
     enableRemoveBtn: function (enabled) {
@@ -479,115 +575,107 @@ Ext.define("SYNO.SDS.iCloudSync.AccountList", {
     },
 
     onAddAccount: function () {
-        var wizard = new SYNO.SDS.iCloudSync.AccountWizard({
-            appWin: this.appWin,
-            accountList: this
-        });
+        var wizard = new SYNO.SDS.iCloudSync.AccountWizard({ appWin: this.appWin, accountList: this });
         wizard.show();
     },
 
     onRemoveAccount: function () {
-        var self = this;
-        if (!this.selectedAccount) return;
-
-        var appleId = this.selectedAccount.get("apple_id");
-        var accountId = this.selectedAccount.get("id");
-
+        var self = this, acc = this.current && this._account(this.current.accountId);
+        if (!acc) return;
         this.appWin.getMsgBox().confirmDelete(
             SYNO.SDS.iCloudSync._T("account:remove_title"),
-            SYNO.SDS.iCloudSync._T("account:remove_confirm", [Ext.util.Format.htmlEncode(appleId)]),
+            SYNO.SDS.iCloudSync._T("account:remove_confirm", [Ext.util.Format.htmlEncode(acc.apple_id)]),
             function (btn) {
-                if (btn === "yes") {
-                    self.appWin.apiRequest("account", {
-                        action: "remove",
-                        account_id: accountId
-                    }, function (success) {
-                        self.selectedAccount = null;
-                        self.enableRemoveBtn(false);
-                        if (self.appWin && self.appWin.detailPanel) {
-                            self.appWin.detailPanel.clearAccount();
-                        }
-                        self.refreshAccounts();
-                        self.appWin.loadStatus();
-                    });
-                }
+                if (btn !== "yes") return;
+                self.appWin.apiRequest("account", { action: "remove", account_id: acc.id }, function () {
+                    self.current = null;
+                    self.enableRemoveBtn(false);
+                    self.appWin.detailPanel.clearAccount();
+                    self.refreshAccounts();
+                    self.appWin.loadStatus();
+                });
             }
         );
     },
 
-    refreshAccounts: function () {
+    // Reload the list (account status, services) and keep or move the
+    // selection: selectAccountId picks that account, staying on the same
+    // kind of page if the account has it.
+    refreshAccounts: function (selectAccountId) {
         var self = this;
         this.appWin.apiRequest("account", { action: "list" }, function (success, data) {
-            if (success && data && data.accounts) {
-                self.accountStore.loadData(data.accounts);
-                if (self.dataView && self.dataView.refresh) {
-                    self.dataView.refresh();
-                }
-                // Auto-select first account if none selected
-                if (!self.selectedAccount && data.accounts.length > 0) {
-                    var first = self.accountStore.getAt(0);
-                    self.selectedAccount = first;
-                    self.dataView.select(0);
-                    self.appWin.detailPanel.loadAccount(first.data);
-                    self.enableRemoveBtn(true);
-                }
+            if (!success || !data || !data.accounts) return;
+            self.accounts = data.accounts;
+            self.navStore.loadData(self._rows());
+            var cur = self.current || {};
+            var isAccountView = cur.kind === "account" || cur.kind === "photos" || cur.kind === "drive";
+            var acc = self._account(selectAccountId || cur.accountId) || self.accounts[0] || null;
+            if (acc && (selectAccountId || isAccountView || !cur.kind)) {
+                var kind = isAccountView ? cur.kind : "account";
+                var sv = acc.services || {};
+                if ((kind === "photos" && !sv.photos) || (kind === "drive" && !sv.drive)) kind = "account";
+                self._reload = true;
+                self.select(kind, acc.id);
+            } else {
+                if (acc && acc.id !== cur.accountId) self.appWin.detailPanel.loadAccount(acc);
+                self.current = { kind: cur.kind || "account", accountId: acc ? acc.id : null };
+                self.select(self.current.kind, null);
             }
         });
     }
 });
 
 // --- Detail Panel (Center, TabPanel) ---
+// Shows the tabs of what is selected in the navigation on the left: the
+// account page, the photo or Drive service of an account, or a global page.
 Ext.define("SYNO.SDS.iCloudSync.DetailPanel", {
     extend: "SYNO.ux.TabPanel",
 
     constructor: function (config) {
-        this.overviewTab = new SYNO.SDS.iCloudSync.OverviewTab({
-            appWin: config.appWin
-        });
+        var T = SYNO.SDS.iCloudSync._T, w = { appWin: config.appWin };
+        this.accountTab = new SYNO.SDS.iCloudSync.AccountTab(w);
+        this.overviewTab = new SYNO.SDS.iCloudSync.OverviewTab(w);
+        this.overviewTab.title = T("tab:status");
+        this.albumTab = new SYNO.SDS.iCloudSync.AlbumGrid(w);
+        this.folderTab = new SYNO.SDS.iCloudSync.SyncSettings({ appWin: config.appWin, part: "folder" });
+        this.settingsTab = new SYNO.SDS.iCloudSync.GeneralSettings(w);
+        this.immichTab = new SYNO.SDS.iCloudSync.ImmichSettings(w);
+        this.driveStatusTab = new SYNO.SDS.iCloudSync.DriveStatus(w);
+        this.driveFoldersTab = new SYNO.SDS.iCloudSync.DriveFolders(w);
+        this.driveSettingsTab = new SYNO.SDS.iCloudSync.DriveSettings(w);
+        this.notifyTab = new SYNO.SDS.iCloudSync.NotificationSettings(w);
+        this.logTab = new SYNO.SDS.iCloudSync.LogViewer(w);
+        this.aboutTab = new SYNO.SDS.iCloudSync.AboutTab(w);
 
-        this.albumTab = new SYNO.SDS.iCloudSync.AlbumGrid({
-            appWin: config.appWin
-        });
-
-        this.folderTab = new SYNO.SDS.iCloudSync.SyncSettings({
-            appWin: config.appWin,
-            part: "folder"
-        });
-
-        this.settingsTab = new SYNO.SDS.iCloudSync.GeneralSettings({
-            appWin: config.appWin
-        });
-
-        this.immichTab = new SYNO.SDS.iCloudSync.ImmichSettings({
-            appWin: config.appWin
-        });
-
-        this.logTab = new SYNO.SDS.iCloudSync.LogViewer({
-            appWin: config.appWin
-        });
-
-        this.aboutTab = new SYNO.SDS.iCloudSync.AboutTab({
-            appWin: config.appWin
-        });
+        this.views = {
+            account: [this.accountTab],
+            photos: [this.overviewTab, this.albumTab, this.folderTab, this.settingsTab, this.immichTab],
+            drive: [this.driveStatusTab, this.driveFoldersTab, this.driveSettingsTab],
+            notify: [this.notifyTab],
+            log: [this.logTab],
+            about: [this.aboutTab]
+        };
+        this.driveTabs = this.views.drive;
+        this._lastTab = {};
+        this.currentView = null;
 
         var self = this;
+        var items = [];
+        Ext.iterate(this.views, function (k, tabs) { items = items.concat(tabs); });
 
         var cfg = Ext.apply({
             region: "center",
             activeTab: 0,
             plain: true,
             cls: "ics-detail-tabs",
-            items: [
-                this.overviewTab,
-                this.albumTab,
-                this.folderTab,
-                this.immichTab,
-                this.settingsTab,
-                this.logTab,
-                this.aboutTab
-            ],
+            // Tabs are filled by loadAccount whether visible or not (the
+            // overview writes into its body), so all of them must exist
+            deferredRender: false,
+            layoutOnTabChange: true,
+            items: items,
             listeners: {
                 tabchange: function (panel, tab) {
+                    if (self.currentView) self._lastTab[self.currentView] = tab;
                     if (tab === self.albumTab && self.currentAccount &&
                         self.currentAccount.status === "authenticated" &&
                         !self.albumTab.currentAccountId) {
@@ -602,13 +690,36 @@ Ext.define("SYNO.SDS.iCloudSync.DetailPanel", {
         this.callParent([cfg]);
     },
 
+    showView: function (kind) {
+        var self = this, visible = this.views[kind] || this.views.account;
+        if (!this.rendered) {
+            this.on("afterrender", function () { self.showView(kind); }, this, { single: true });
+            return;
+        }
+        this.currentView = kind;
+        this.items.each(function (tab) {
+            if (visible.indexOf(tab) >= 0) self.unhideTabStripItem(tab);
+            else self.hideTabStripItem(tab);
+        });
+        var last = this._lastTab[kind];
+        var target = last && visible.indexOf(last) >= 0 ? last : visible[0];
+        if (this.getActiveTab() === target) {
+            target.fireEvent("activate", target);
+        } else {
+            this.setActiveTab(target);
+        }
+        this._lastTab[kind] = target;
+    },
+
     clearAccount: function () {
         this.currentAccount = null;
+        this.accountTab.clearAccount();
         if (this.overviewTab.clearAccount) this.overviewTab.clearAccount();
-        if (this.albumTab) this.albumTab.currentAccountId = null;
-        if (this.immichTab) this.immichTab.accountId = null;
-        if (this.folderTab) this.folderTab.currentAccountId = null;
-        if (this.settingsTab) this.settingsTab.clearAccount();
+        this.albumTab.currentAccountId = null;
+        this.immichTab.accountId = null;
+        this.folderTab.currentAccountId = null;
+        this.settingsTab.clearAccount();
+        this.driveTabs.forEach(function (t) { t.clearAccount(); });
     },
 
     loadAccount: function (accountData) {
@@ -617,16 +728,17 @@ Ext.define("SYNO.SDS.iCloudSync.DetailPanel", {
             return;
         }
         this.currentAccount = accountData;
+        this.accountTab.loadAccount(accountData);
         this.overviewTab.loadAccount(accountData);
         this.folderTab.loadConfig(accountData.id);
         this.settingsTab.loadAccount(accountData.id);
         this.immichTab.loadAccount(accountData.id);
+        this.driveTabs.forEach(function (t) { t.loadAccount(accountData); });
         if (accountData.status === "authenticated") {
-            // Load albums if album tab is currently active
             if (this.getActiveTab() === this.albumTab) {
                 this.albumTab.loadAlbums(accountData.id);
             } else {
-                // Reset so tabchange listener triggers load
+                // Reset so the tabchange listener loads them
                 this.albumTab.currentAccountId = null;
             }
         }
@@ -700,9 +812,7 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
     },
 
     _formatDate: function (ts) {
-        if (!ts || ts <= 0) return "—";
-        var d = new Date(ts * 1000);
-        return d.toLocaleDateString("de-DE") + " " + d.toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"});
+        return SYNO.SDS.iCloudSync.fmtDate(ts);
     },
 
     loadAccount: function (accountData) {
@@ -716,7 +826,7 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
         var pendingSyncError = this._pendingSyncError;
         this._pendingSyncError = null;
 
-        var statusCard, statusClass;
+        var statusCard;
         if (accountData.status === "authenticated") {
             statusCard = this._statusHtml(
                 "ics-icon-ok",
@@ -724,7 +834,6 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                 SYNO.SDS.iCloudSync._T("overview:status_connected"),
                 "ics-sync-now-btn", SYNO.SDS.iCloudSync._T("overview:btn_sync_now"), "ics-btn-blue"
             );
-            statusClass = "ics-status-ok";
         } else if (accountData.status === "pending_2fa") {
             statusCard = this._statusHtml(
                 "ics-icon-warn",
@@ -732,7 +841,6 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                 SYNO.SDS.iCloudSync._T("overview:status_2fa_pending_msg"),
                 "ics-reauth-btn", SYNO.SDS.iCloudSync._T("overview:btn_reauth"), "ics-btn-blue"
             );
-            statusClass = "ics-status-warn";
         } else if (accountData.status === "re_auth_needed") {
             statusCard = this._statusHtml(
                 "ics-icon-err",
@@ -740,7 +848,6 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                 SYNO.SDS.iCloudSync._T("overview:status_session_expired"),
                 "ics-reauth-btn", SYNO.SDS.iCloudSync._T("overview:btn_reauth"), "ics-btn-red"
             );
-            statusClass = "ics-status-err";
         } else {
             statusCard = this._statusHtml(
                 "ics-icon-idle",
@@ -748,7 +855,6 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                 accountData.status || "--",
                 null, null
             );
-            statusClass = "";
         }
 
         var cs = this._cachedStats || {};
@@ -756,19 +862,13 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
             statusCard +
             // Connection info card
             '<div class="ics-card">' +
-            '<div class="ics-card-title">' + SYNO.SDS.iCloudSync._T("overview:card_connection_info") + '</div>' +
+            // Account data (Apple ID, sign-in) is on the account page
+            '<div class="ics-card-title">' + SYNO.SDS.iCloudSync._T("common:details") + '</div>' +
             '<table class="ics-info-table">' +
-            '<tr><td>' + SYNO.SDS.iCloudSync._T("overview:label_cloud_type") + '</td><td>' + SYNO.SDS.iCloudSync._T("overview:value_apple_icloud") + '</td></tr>' +
-            '<tr><td>' + SYNO.SDS.iCloudSync._T("overview:label_apple_id") + '</td><td>' + Ext.util.Format.htmlEncode(accountData.apple_id) + '</td></tr>' +
-            '<tr><td>' + SYNO.SDS.iCloudSync._T("overview:label_status") + '</td><td><span class="' + statusClass + '">' +
-            (accountData.status === "authenticated" ? SYNO.SDS.iCloudSync._T("overview:status_signed_in") :
-             accountData.status === "re_auth_needed" ? SYNO.SDS.iCloudSync._T("overview:status_reauth_needed") :
-             accountData.status === "pending_2fa" ? SYNO.SDS.iCloudSync._T("overview:status_wait_2fa") : (accountData.status || "--")) +
-            '</span></td></tr>' +
             '<tr><td>' + SYNO.SDS.iCloudSync._T("overview:label_synced") + '</td><td id="ics-ov-synced">' + (cs.syncedText || '\u2014') + '</td></tr>' +
             '<tr><td>' + SYNO.SDS.iCloudSync._T("overview:label_storage") + '</td><td id="ics-ov-size">' + (cs.sizeText || '\u2014') + '</td></tr>' +
             '<tr><td>' + SYNO.SDS.iCloudSync._T("overview:label_last_sync") + '</td><td id="ics-ov-lastsync">' + (cs.lastSyncText || '\u2014') + '</td></tr>' +
-            '<tr><td>' + SYNO.SDS.iCloudSync._T("overview:label_last_run") + '</td><td id="ics-ov-lastrun">' + (cs.lastRunText || '\u2014') + '</td></tr>' +
+            '<tr><td>' + SYNO.SDS.iCloudSync._T("overview:label_check") + '</td><td id="ics-ov-check">' + (cs.checkText || '\u2014') + '</td></tr>' +
             '<tr id="ics-ov-warnings-row" style="display:none;"><td>' + SYNO.SDS.iCloudSync._T("overview:label_warnings") + '</td><td id="ics-ov-warnings" style="color:#b8860b;"></td></tr>' +
             '</table>' +
             '</div>' +
@@ -951,22 +1051,9 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
     },
 
     _reloadCurrentAccount: function () {
-        var self = this;
         var accountId = this.currentAccountData && this.currentAccountData.id;
         if (!accountId) return;
-        this.appWin.apiRequest("account", { action: "list" }, function (success, data) {
-            if (!success || !data || !data.accounts) return;
-            var al = self.appWin.accountList;
-            al.accountStore.loadData(data.accounts);
-            if (al.dataView && al.dataView.refresh) al.dataView.refresh();
-            var idx = al.accountStore.findExact("id", accountId);
-            if (idx >= 0) {
-                var rec = al.accountStore.getAt(idx);
-                al.selectedAccount = rec;
-                al.dataView.select(idx);
-                self.appWin.detailPanel.loadAccount(rec.data);
-            }
-        });
+        this.appWin.accountList.refreshAccounts(accountId);
     },
 
     _setIdleState: function (title, subtitle) {
@@ -1007,15 +1094,7 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
             if (logLink) {
                 logLink.onclick = function (e) {
                     e.preventDefault();
-                    var tabs = self.ownerCt;
-                    if (tabs && tabs.setActiveTab) {
-                        tabs.items.each(function (item) {
-                            if (item instanceof SYNO.SDS.iCloudSync.LogViewer) {
-                                tabs.setActiveTab(item);
-                                return false;
-                            }
-                        });
-                    }
+                    self.appWin.accountList.select("log");
                 };
             }
         }
@@ -1031,14 +1110,16 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
         var m = data.manifest;
         var syncedText = m.total_synced > 0 ? SYNO.SDS.iCloudSync._T("overview:items_synced", [m.total_synced.toLocaleString("de-DE")]) : SYNO.SDS.iCloudSync._T("overview:not_yet_synced");
         var sizeText = this._formatSize(m.total_size);
-        var lastSyncText = this._formatDate(m.last_sync);
-        var lastRunText = this._formatDate(data.finished_at);
+        // The end of the last run, like on the Drive page — not the time
+        // the newest photo arrived
+        var lastSyncText = this._formatDate(data.finished_at || m.last_sync);
+        var checkText = SYNO.SDS.iCloudSync.intervalText(data.sync_interval_hours);
 
         this._cachedStats = {
             syncedText: syncedText,
             sizeText: sizeText,
             lastSyncText: lastSyncText,
-            lastRunText: lastRunText
+            checkText: checkText
         };
 
         var el;
@@ -1048,8 +1129,8 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
         if (el) el.update(sizeText);
         el = Ext.get("ics-ov-lastsync");
         if (el) el.update(lastSyncText);
-        el = Ext.get("ics-ov-lastrun");
-        if (el) el.update(lastRunText);
+        el = Ext.get("ics-ov-check");
+        if (el) el.update(checkText);
 
         var warnRow = document.getElementById("ics-ov-warnings-row");
         var warnEl = Ext.get("ics-ov-warnings");
@@ -1068,15 +1149,7 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                 if (logLink2) {
                     logLink2.onclick = function (e) {
                         e.preventDefault();
-                        var tabs = self.ownerCt;
-                        if (tabs && tabs.setActiveTab) {
-                            tabs.items.each(function (item) {
-                                if (item instanceof SYNO.SDS.iCloudSync.LogViewer) {
-                                    tabs.setActiveTab(item);
-                                    return false;
-                                }
-                            });
-                        }
+                        self.appWin.accountList.select("log");
                     };
                 }
             } else {
@@ -1181,21 +1254,7 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
             if (!syncing && data.next_scheduled_run) {
                 var subEl = Ext.get("ics-ov-subtitle");
                 if (subEl) {
-                    var now = Math.floor(Date.now() / 1000);
-                    var diff = data.next_scheduled_run - now;
-                    var whenText;
-                    if (diff <= 60) {
-                        whenText = SYNO.SDS.iCloudSync._T("overview:timing_soon");
-                    } else if (diff < 3600) {
-                        whenText = SYNO.SDS.iCloudSync._T("overview:timing_minutes", [Math.round(diff / 60)]);
-                    } else if (diff < 86400) {
-                        var h = Math.floor(diff / 3600);
-                        var m = Math.round((diff % 3600) / 60);
-                        whenText = SYNO.SDS.iCloudSync._T("overview:timing_hours", [h, m]);
-                    } else {
-                        var dt = new Date(data.next_scheduled_run * 1000);
-                        whenText = dt.toLocaleDateString("de-DE") + " " + dt.toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"});
-                    }
+                    var whenText = SYNO.SDS.iCloudSync.whenText(data.next_scheduled_run);
                     var existingHtml = subEl.dom.innerHTML || "";
                     var marker = SYNO.SDS.iCloudSync._T("overview:label_next_sync");
                     if (existingHtml.indexOf(marker) === -1) {
@@ -3486,7 +3545,6 @@ Ext.define("SYNO.SDS.iCloudSync.GeneralSettings", {
         var T = SYNO.SDS.iCloudSync._T;
 
         this.syncPart = new SYNO.SDS.iCloudSync.SyncSettings({ appWin: config.appWin, part: "general" });
-        this.notifyPart = new SYNO.SDS.iCloudSync.NotificationSettings({ appWin: config.appWin, embedded: true });
 
         // Per account, like the general part — placed last as it is rarely needed
         this.maintenancePart = new SYNO.ux.FormPanel({
@@ -3525,12 +3583,9 @@ Ext.define("SYNO.SDS.iCloudSync.GeneralSettings", {
                 xtype: "container",
                 autoScroll: true,
                 style: "background: #fff;",
-                items: [this.syncPart, this.notifyPart, this.maintenancePart]
+                items: [this.syncPart, this.maintenancePart]
             }],
-            fbar: { items: [this.saveBtn] },
-            listeners: {
-                activate: function () { self.notifyPart.loadSettings(); }
-            }
+            fbar: { items: [this.saveBtn] }
         }, config);
 
         delete cfg.appWin;
@@ -3551,18 +3606,13 @@ Ext.define("SYNO.SDS.iCloudSync.GeneralSettings", {
     },
 
     // Account options are rejected while a sync runs (their fields are
-    // disabled then); notifications are global and can always be saved.
+    // disabled then)
     save: function () {
-        var self = this, T = SYNO.SDS.iCloudSync._T;
-        var done = function () {
+        var T = SYNO.SDS.iCloudSync._T;
+        if (!this.syncPart.currentAccountId || this.syncPart._syncRunning) return;
+        this.syncPart.saveConfig(function () {
             SYNO.SDS.iCloudSync._showMsg(T("tab:settings"), T("settings:msg_saved"), "info");
-        };
-        var saveNotify = function () { self.notifyPart.saveSettings(done); };
-        if (this.syncPart.currentAccountId && !this.syncPart._syncRunning) {
-            this.syncPart.saveConfig(saveNotify);
-        } else {
-            saveNotify();
-        }
+        });
     }
 });
 
@@ -3874,6 +3924,809 @@ Ext.define("SYNO.SDS.iCloudSync.ImmichSettings", {
         });
     }
 });
+
+// --- iCloud Drive: shared helpers ---
+SYNO.SDS.iCloudSync.Drive = {
+    ROOT: "FOLDER::com.apple.CloudDocs::root",
+
+    fmtSize: function (b) {
+        if (!b) return "0 KB";
+        if (b < 1048576) return Math.max(1, Math.round(b / 1024)) + " KB";
+        if (b < 1073741824) return (b / 1048576).toFixed(1) + " MB";
+        return (b / 1073741824).toFixed(2) + " GB";
+    },
+
+    // All three Drive tabs of the current account
+    tabs: function () {
+        var out = [];
+        Ext.ComponentMgr.all.each(function (c) {
+            if (c.isDriveTab) out.push(c);
+        });
+        return out;
+    }
+};
+
+// --- iCloud Drive › Status ---
+Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
+    extend: "Ext.Panel",
+    isDriveTab: true,
+
+    // Same look as the photo overview: a status card with the actions,
+    // a details card below, on the light grey background
+    constructor: function (config) {
+        var self = this;
+        this.accountId = null;
+        var cfg = Ext.apply({
+            title: SYNO.SDS.iCloudSync._T("tab:status"),
+            border: false,
+            autoScroll: true,
+            bodyStyle: "background: #f5f8fb;",
+            html: "",
+            listeners: {
+                activate: function () { if (self.accountId) self.refresh(); },
+                deactivate: function () { self._stopPolling(); },
+                destroy: function () { self._stopPolling(); }
+            }
+        }, config);
+        delete cfg.appWin;
+        this.appWin = config.appWin;
+        this.callParent([cfg]);
+        SYNO.SDS.iCloudSync._bindActions(this, function (action) {
+            if (!self.accountId) return;
+            if (action === "start") self.start(false);
+            else if (action === "full") self.start(true);
+            else if (action === "stop") self.stop();
+            else if (action === "confirm") self.confirmDeletes();
+        });
+    },
+
+    loadAccount: function (accountData) {
+        this.accountId = accountData.id;
+        this._authenticated = accountData.status === "authenticated";
+        if (this.isVisible()) this.refresh();
+    },
+
+    clearAccount: function () {
+        this.accountId = null;
+        this._stopPolling();
+    },
+
+    refresh: function () {
+        var self = this, accountId = this.accountId;
+        if (!accountId) return;
+        this.appWin.apiRequest("drive", { action: "get", account_id: accountId }, function (success, data) {
+            if (success && accountId === self.accountId) self._show(data);
+        });
+    },
+
+    start: function (full) {
+        var self = this, T = SYNO.SDS.iCloudSync._T;
+        this.appWin.apiRequest("drive", { action: "start", account_id: this.accountId, full: full ? "1" : "" },
+            function (success, data, errMsg) {
+                if (!success) {
+                    SYNO.SDS.iCloudSync._showMsg(T("overview:status_error"), Ext.util.Format.htmlEncode(errMsg || ""), "error");
+                }
+                self.refresh();
+            });
+    },
+
+    stop: function () {
+        var self = this;
+        this.appWin.apiRequest("drive", { action: "stop", account_id: this.accountId }, function () { self.refresh(); });
+    },
+
+    confirmDeletes: function () {
+        var self = this, T = SYNO.SDS.iCloudSync._T;
+        SYNO.SDS.iCloudSync._showDialog({
+            title: T("drive:confirm_deletes_title"),
+            msg: T("drive:confirm_deletes", [this._pending || 0]),
+            level: "question", width: 520, height: 260,
+            buttons: [
+                { text: T("common:cancel"), choice: "cancel" },
+                { text: T("drive:btn_confirm_deletes"), primary: true, choice: "ok" }
+            ],
+            onClick: function (choice) {
+                if (choice !== "ok") return;
+                self.appWin.apiRequest("drive", { action: "confirm_deletes", account_id: self.accountId },
+                    function () { self.refresh(); });
+            }
+        });
+    },
+
+    _btn: function (action, label, cls, disabled) {
+        return '<a href="#" class="ics-ov-action-btn ' + (cls || "") + (disabled ? " ics-btn-disabled" : "") +
+            ' ics-act" data-ics="' + action + '" style="margin-right: 8px;">' +
+            label + '</a>';
+    },
+
+    _show: function (data) {
+        var T = SYNO.SDS.iCloudSync._T, enc = Ext.util.Format.htmlEncode, D = SYNO.SDS.iCloudSync.Drive;
+        var p = data.progress || {}, st = data.stats || {}, s = data.settings || {};
+        var running = p.status === "syncing" || p.status === "starting";
+        var ready = !!(s.target_dir && this._authenticated);
+        // Status card like the photo page: status line + next check when
+        // idle, progress bar and stop button while a sync runs
+        var icon, title, sub = [], btns = [], bar = "";
+        this._pending = st.pending_deletes || p.pending_deletes || 0;
+
+        if (!s.target_dir) {
+            icon = "ics-icon-idle"; title = T("drive:status_never");
+            sub.push(T("drive:status_no_target"));
+        } else if (running) {
+            icon = "ics-icon-syncing"; title = T("overview:status_syncing");
+            if (p.status === "starting") {
+                bar = SYNO.SDS.iCloudSync.progressHtml(0, T("overview:status_starting"));
+            } else if (p.phase === "download" && p.files_total) {
+                var pct = p.bytes_total ? Math.min(100, Math.round((p.bytes_done || 0) * 100 / p.bytes_total))
+                                        : Math.round((p.files_done || 0) * 100 / p.files_total);
+                bar = SYNO.SDS.iCloudSync.progressHtml(pct, pct + "% — " + T("drive:phase_download",
+                    [p.files_done || 0, p.files_total, D.fmtSize(p.bytes_done), D.fmtSize(p.bytes_total)]) +
+                    (p.current ? "<br>" + enc(p.current) : ""));
+            } else {
+                bar = SYNO.SDS.iCloudSync.progressHtml(0, T("drive:phase_scan", [p.folders_scanned || 0]));
+            }
+            btns.push(this._btn("stop", T("overview:btn_stop_sync"), "ics-btn-red"));
+        } else if (p.status === "error") {
+            icon = "ics-icon-err"; title = T("drive:status_error_title");
+            sub.push(enc(p.error || ""));
+        } else if (p.finished_at) {
+            icon = (p.failed || this._pending) ? "ics-icon-warn" : "ics-icon-ok";
+            title = T("overview:status_uptodate");
+            sub.push(T("overview:status_connected"));
+        } else {
+            icon = "ics-icon-idle"; title = T("drive:status_never");
+            sub.push(T("drive:hint_first_run"));
+        }
+        if (!running && data.next_check) {
+            sub.push('<span style="color:#888;font-size:12px;">' + T("drive:label_next_check") + " " +
+                enc(SYNO.SDS.iCloudSync.whenText(data.next_check)) + "</span>");
+        }
+        if (this._pending) {
+            sub.push('<span style="color:#b8860b;">' + T("drive:pending_deletes", [this._pending]) + "</span>");
+        }
+        if (!running) {
+            btns.push(this._btn("start", T("overview:btn_sync_now"), "ics-btn-blue", !ready));
+            btns.push(this._btn("full", T("drive:btn_full"), "", !ready));
+            if (this._pending) btns.push(this._btn("confirm", T("drive:btn_confirm_deletes"), "ics-btn-red"));
+        }
+
+        // Same rows, labels and order as the photo status page
+        var poll = s.poll_minutes >= 60 ? T("drive:poll_hour")
+            : s.poll_minutes === 1 ? T("drive:poll_minute") : T("drive:poll_minutes", [s.poll_minutes || 5]);
+        var warnings = (p.warnings || []).map(enc);
+        if (p.failed || p.conflicts) warnings.unshift(T("drive:warn_issues", [p.failed || 0, p.conflicts || 0]));
+        var rows = [
+            [T("overview:label_synced"), (st.files || p.finished_at)
+                ? T("drive:stats", [(st.files || 0).toLocaleString("de-DE"), (st.folders || 0).toLocaleString("de-DE")])
+                : T("overview:not_yet_synced")],
+            [T("overview:label_storage"), st.size ? D.fmtSize(st.size) : "—"],
+            [T("overview:label_last_sync"), SYNO.SDS.iCloudSync.fmtDate(st.last_run || p.finished_at)],
+            [T("overview:label_check"), poll]
+        ];
+        if (warnings.length) {
+            rows.push([T("overview:label_warnings"), '<span style="color:#b8860b;">' + warnings.join("<br>") + "</span>"]);
+        }
+
+        this.body.update('<div style="padding: 20px;">' +
+            '<div class="ics-card" style="padding: 28px 32px;">' +
+            '<div style="display: flex; align-items: center; gap: 20px;">' +
+            '<div class="ics-status-icon ' + icon + '"></div>' +
+            '<div style="flex: 1;">' +
+            '<div class="ics-status-title">' + title + '</div>' +
+            '<div class="ics-status-subtitle">' + sub.join("<br>") + '</div>' + bar +
+            (btns.length ? '<div style="margin-top: 12px;">' + btns.join("") + '</div>' : "") +
+            '</div></div></div>' +
+            '<div class="ics-card"><div class="ics-card-title">' + T("common:details") + '</div>' +
+            '<table class="ics-info-table">' +
+            rows.map(function (r) { return "<tr><td>" + r[0] + "</td><td>" + r[1] + "</td></tr>"; }).join("") +
+            '</table></div></div>');
+
+        D.tabs().forEach(function (t) { if (t.setSyncRunning) t.setSyncRunning(running); });
+        this._stopPolling();
+        if (running && this.isVisible()) {
+            var self = this;
+            this._pollTimer = setTimeout(function () { self.refresh(); }, 2000);
+        }
+    },
+
+    _stopPolling: function () {
+        if (this._pollTimer) {
+            clearTimeout(this._pollTimer);
+            this._pollTimer = null;
+        }
+    }
+});
+
+// --- iCloud Drive › Folders: tree with ticks (left), files (right) ---
+Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
+    extend: "Ext.Panel",
+    isDriveTab: true,
+
+    constructor: function (config) {
+        var self = this, T = SYNO.SDS.iCloudSync._T;
+        this.accountId = null;
+        this._reset();
+
+        this.treeStore = new Ext.data.JsonStore({ fields: ["id", "kind", "name", "depth", "files"], data: [] });
+        this.tree = new Ext.grid.GridPanel({
+            store: this.treeStore,
+            cls: "ics-album-grid",
+            hideHeaders: true,
+            border: false,
+            autoExpandColumn: "ics-drive-name",
+            columns: [
+                { id: "ics-sync-check", width: 30, renderer: function (v, meta, r) { return self._checkHtml(r); } },
+                { id: "ics-drive-name", dataIndex: "name", renderer: function (v, meta, r) { return self._nameHtml(r); } }
+            ],
+            listeners: {
+                cellclick: function (grid, row, col, e) {
+                    var r = self.treeStore.getAt(row);
+                    if (!r) return;
+                    var kind = r.get("kind");
+                    if (kind === "loading") return;
+                    if (kind === "header") {
+                        self._appsCollapsed = !self._appsCollapsed;
+                        self._render();
+                        return;
+                    }
+                    if (col === 0) {
+                        if (!self._syncRunning) self._toggle(r.get("id"));
+                        return;
+                    }
+                    if (e.getTarget(".ics-library-arrow")) {
+                        self._expand(r.get("id"));
+                        return;
+                    }
+                    self._select(r.get("id"));
+                }
+            }
+        });
+
+        this.fileStore = new Ext.data.JsonStore({ fields: ["name", "size", "modified", "state"], data: [] });
+        this.fileGrid = new Ext.grid.GridPanel({
+            store: this.fileStore,
+            border: false,
+            autoExpandColumn: "ics-drive-file",
+            viewConfig: { emptyText: '<div style="padding: 20px; color: #999;">' + T("drive:no_files") + '</div>', deferEmptyText: false },
+            columns: [
+                { id: "ics-drive-file", header: T("drive:col_name"), dataIndex: "name", sortable: true,
+                  renderer: function (v) { return "📄 " + Ext.util.Format.htmlEncode(v); } },
+                { header: T("drive:col_size"), dataIndex: "size", width: 90, sortable: true, align: "right",
+                  renderer: function (v) { return SYNO.SDS.iCloudSync.Drive.fmtSize(v); } },
+                { header: T("drive:col_modified"), dataIndex: "modified", width: 150, sortable: true,
+                  renderer: function (v) { return v ? Ext.util.Format.htmlEncode(new Date(v).toLocaleString()) : ""; } },
+                { header: T("drive:col_state"), dataIndex: "state", width: 130,
+                  renderer: function (v) {
+                      var c = { synced: "#4caf50", pending: "#057feb", off: "#999" }[v] || "#999";
+                      return '<span style="color:' + c + ';">' + T("drive:file_" + v) + '</span>';
+                  } }
+            ]
+        });
+        this.filePanel = new Ext.Panel({
+            region: "center", layout: "fit", border: false,
+            tbar: [{ xtype: "tbtext", text: "", itemId: "path" }],
+            items: [this.fileGrid]
+        });
+
+        this.syncBlockedBanner = new Ext.BoxComponent({
+            hidden: true,
+            autoEl: { tag: "div", style: "background:#fff3cd;border-left:4px solid #f0ad4e;padding:10px 14px;font-size:13px;color:#7a5d00;",
+                      html: T("drive:banner_running") }
+        });
+
+        var cfg = Ext.apply({
+            title: T("drive:tab_folders"),
+            layout: "vbox",
+            layoutConfig: { align: "stretch" },
+            border: false,
+            items: [this.syncBlockedBanner, {
+                xtype: "panel", flex: 1, layout: "border", border: false,
+                items: [{ region: "west", width: 320, split: true, layout: "fit", border: false, items: [this.tree] },
+                        this.filePanel]
+            }],
+            listeners: { activate: function () { if (self.accountId && !self._loaded) self.reload(); } }
+        }, config);
+        delete cfg.appWin;
+        this.appWin = config.appWin;
+        this.callParent([cfg]);
+    },
+
+    _reset: function () {
+        var ROOT = SYNO.SDS.iCloudSync.Drive.ROOT;
+        // id -> {name, type, parent, files, children: [ids] | null (not loaded), expanded}
+        this._nodes = {};
+        this._nodes[ROOT] = { name: SYNO.SDS.iCloudSync._T("drive:tab"), type: "ROOT", parent: null,
+                              files: 0, children: null, expanded: true };
+        this._root = true;
+        this._marks = {};
+        this._loaded = false;
+        this._appsCollapsed = false;
+        this._selected = null;
+    },
+
+    loadAccount: function (accountData) {
+        this.accountId = accountData.id;
+        this._authenticated = accountData.status === "authenticated";
+        this._reset();
+        this.treeStore.loadData([]);
+        this.fileStore.loadData([]);
+        if (this.isVisible()) this.reload();
+    },
+
+    clearAccount: function () {
+        this.accountId = null;
+    },
+
+    setSyncRunning: function (running) {
+        if (this._syncRunning === running) return;
+        this._syncRunning = running;
+        this.syncBlockedBanner.setVisible(running);
+        this.doLayout();
+    },
+
+    reload: function () {
+        var self = this, accountId = this.accountId, ROOT = SYNO.SDS.iCloudSync.Drive.ROOT;
+        if (!accountId) return;
+        this._loaded = true;
+        this.appWin.apiRequest("drive", { action: "get", account_id: accountId }, function (success, data) {
+            if (!success || accountId !== self.accountId) return;
+            var s = data.settings || {};
+            self._root = s.root !== false;
+            self._marks = s.marks || {};
+            if (!self._authenticated) {
+                self.treeStore.loadData([{ id: "", kind: "loading", name: SYNO.SDS.iCloudSync._T("drive:folders_need_login"), depth: 0 }]);
+                return;
+            }
+            self._load(ROOT, function () { self._select(ROOT); });
+        });
+    },
+
+    // Fetch one folder: its subfolders go into the tree, its files are
+    // returned to `cb` (used for the file list)
+    _load: function (id, cb) {
+        var self = this, accountId = this.accountId, node = this._nodes[id];
+        node.loading = true;
+        this._render();
+        this.appWin.apiRequest("drive", { action: "list", account_id: accountId, parent: id }, function (success, data, errMsg) {
+            node.loading = false;
+            if (accountId !== self.accountId) return;
+            if (!success) {
+                SYNO.SDS.iCloudSync._showMsg(SYNO.SDS.iCloudSync._T("overview:status_error"), Ext.util.Format.htmlEncode(errMsg || ""), "error");
+                self._render();
+                return;
+            }
+            node.children = [];
+            (data.folders || []).forEach(function (f) {
+                var old = self._nodes[f.id] || {};
+                self._nodes[f.id] = { name: f.name, type: f.type, parent: id, files: f.files,
+                                      children: old.children || null, expanded: !!old.expanded };
+                node.children.push(f.id);
+            });
+            self._render();
+            if (cb) cb(data.files || []);
+        }, 120000);
+    },
+
+    _expand: function (id) {
+        var node = this._nodes[id];
+        node.expanded = !node.expanded;
+        if (node.expanded && node.children === null) this._load(id);
+        else this._render();
+    },
+
+    _select: function (id) {
+        var self = this, node = this._nodes[id];
+        this._selected = id;
+        this.filePanel.getTopToolbar().getComponent("path").setText(Ext.util.Format.htmlEncode(this._path(id)));
+        this.fileStore.loadData([]);
+        this._load(id, function (files) {
+            if (self._selected === id) self.fileStore.loadData(files);
+        });
+        if (node.children !== null) this._render();
+    },
+
+    _path: function (id) {
+        var parts = [], n = this._nodes[id];
+        while (n) {
+            parts.unshift(n.name);
+            n = this._nodes[n.parent];
+        }
+        return parts.join(" / ");
+    },
+
+    // --- selection model (see config_manager.get_drive_settings) ---
+
+    _ancestors: function (id) {
+        var out = [], p = this._nodes[id] && this._nodes[id].parent, ROOT = SYNO.SDS.iCloudSync.Drive.ROOT;
+        while (p && p !== ROOT) {
+            out.unshift(p);
+            p = this._nodes[p] && this._nodes[p].parent;
+        }
+        return out;
+    },
+
+    _on: function (id) {
+        var ROOT = SYNO.SDS.iCloudSync.Drive.ROOT, guard = 0;
+        while (id && guard++ < 200) {
+            if (id === ROOT) return this._root;
+            if (this._marks[id]) return !!this._marks[id].on;
+            id = this._nodes[id] && this._nodes[id].parent;
+        }
+        return false;
+    },
+
+    // "all", "some" (subfolders differ) or "none"
+    _checkState: function (id) {
+        var on = this._on(id), self = this, ROOT = SYNO.SDS.iCloudSync.Drive.ROOT;
+        var differs = Object.keys(this._marks).some(function (m) {
+            var anc = self._marks[m].ancestors || [];
+            return (id === ROOT || anc.indexOf(id) >= 0) && m !== id && !!self._marks[m].on !== on;
+        });
+        if (differs) return "some";
+        return on ? "all" : "none";
+    },
+
+    _toggle: function (id) {
+        var self = this, ROOT = SYNO.SDS.iCloudSync.Drive.ROOT;
+        var state = this._checkState(id);
+        var value = state !== "all";  // partial -> everything
+        // A new tick replaces whatever was decided below it
+        Object.keys(this._marks).forEach(function (m) {
+            if (id === ROOT || (self._marks[m].ancestors || []).indexOf(id) >= 0) delete self._marks[m];
+        });
+        if (id === ROOT) {
+            this._root = value;
+        } else {
+            delete this._marks[id];
+            if (this._on(this._nodes[id].parent) !== value) {
+                this._marks[id] = { on: value, ancestors: this._ancestors(id) };
+            }
+        }
+        this._render();
+        this._save();
+    },
+
+    _save: function () {
+        var self = this, T = SYNO.SDS.iCloudSync._T;
+        this.appWin.apiRequest("drive", {
+            action: "set", account_id: this.accountId,
+            settings: Ext.encode({ root: this._root, marks: this._marks })
+        }, function (success, data, errMsg) {
+            if (!success) {
+                SYNO.SDS.iCloudSync._showMsg(T("overview:status_error"),
+                    Ext.util.Format.htmlEncode(errMsg || T("settings:error_save_failed")), "error");
+                self.reload();
+                return;
+            }
+            // file states depend on the selection
+            if (self._selected) self._select(self._selected);
+        });
+    },
+
+    // --- rendering ---
+
+    _render: function () {
+        var rows = [], self = this, ROOT = SYNO.SDS.iCloudSync.Drive.ROOT;
+        var walk = function (id, depth) {
+            var n = self._nodes[id];
+            rows.push({ id: id, kind: "folder", name: n.name, depth: depth, files: n.files });
+            if (!n.expanded) return;
+            if (n.loading && n.children === null) {
+                rows.push({ id: "", kind: "loading", name: SYNO.SDS.iCloudSync._T("common:loading"), depth: depth + 1 });
+                return;
+            }
+            (n.children || []).forEach(function (c) {
+                if (id === ROOT && self._nodes[c].type === "APP_LIBRARY") return;
+                walk(c, depth + 1);
+            });
+        };
+        walk(ROOT, 0);
+        var apps = (this._nodes[ROOT].children || []).filter(function (c) { return self._nodes[c].type === "APP_LIBRARY"; });
+        if (apps.length) {
+            rows.push({ id: "", kind: "header", name: SYNO.SDS.iCloudSync._T("drive:app_folders"), depth: 0 });
+            if (!this._appsCollapsed) apps.forEach(function (c) { walk(c, 1); });
+        }
+        this.treeStore.loadData(rows);
+        var idx = this.treeStore.findExact("id", this._selected || "");
+        if (idx >= 0) this.tree.getSelectionModel().selectRow(idx);
+    },
+
+    _checkHtml: function (r) {
+        if (r.get("kind") !== "folder") return "";
+        var st = this._checkState(r.get("id"));
+        var cls = st === "all" ? "syno-ux-checkbox-checked" : st === "some" ? "syno-ux-checkbox-indeterminate" : "syno-ux-checkbox";
+        return '<div class="' + cls + '" style="width: 16px; height: 16px; margin: 2px auto 0;"></div>';
+    },
+
+    _nameHtml: function (r) {
+        var enc = Ext.util.Format.htmlEncode, kind = r.get("kind");
+        if (kind === "header") {
+            return '<div style="font-weight: 600; font-size: 13px; padding: 2px 0;"><span class="ics-library-arrow' +
+                (this._appsCollapsed ? " collapsed" : "") + '"></span>' + enc(r.get("name")) + '</div>';
+        }
+        var indent = "padding-left: " + (r.get("depth") * 18) + "px;";
+        if (kind === "loading") return '<span style="' + indent + 'color:#999;">' + enc(r.get("name")) + '</span>';
+        var n = this._nodes[r.get("id")];
+        var isRoot = n.type === "ROOT";
+        var arrow = (n.children === null || n.children.length)
+            ? '<span class="ics-library-arrow' + (n.expanded ? "" : " collapsed") + '" style="cursor:pointer;"></span>'
+            : '<span style="display:inline-block;width:16px;"></span>';
+        var icon = isRoot ? '<span class="ics-nav-ico ics-nav-ico-drive" style="display:inline-block;width:16px;height:16px;background-size:16px;vertical-align:middle;margin-right:4px;"></span>'
+                          : (n.type === "APP_LIBRARY" ? "🗂 " : "📁 ");
+        var count = (!isRoot && n.files) ? Number(n.files).toLocaleString() : "";
+        return '<span style="' + indent + 'font-size: 13px; line-height: 22px;' + (isRoot ? "font-weight:600;" : "") + '">' +
+            arrow + icon + enc(r.get("name")) + '</span><span style="float: right; color: #999; font-size: 12px; line-height: 22px;">' +
+            count + '</span>';
+    }
+});
+
+// --- iCloud Drive › Settings ---
+Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
+    extend: "Ext.Panel",
+    isDriveTab: true,
+
+    constructor: function (config) {
+        var self = this, T = SYNO.SDS.iCloudSync._T;
+        this.accountId = null;
+        this.saveBtn = new SYNO.ux.Button({ text: T("common:save"), btnStyle: "blue",
+            handler: function () { self.save(); } });
+        this.targetField = new SYNO.ux.TextFilter({ name: "drive_target", flex: 1,
+            emptyText: T("drive:placeholder_target") });
+        this.browseBtn = new SYNO.ux.Button({ text: T("settings:btn_browse"), style: "margin-left: 8px;",
+            handler: function () { self._chooseFolder(); } });
+        var help = function (key) {
+            return { xtype: "displayfield", hideLabel: true,
+                value: '<div style="font-size: 11px; color: #888; margin: 2px 0 6px 145px;">' + T(key) + '</div>' };
+        };
+        this.form = new SYNO.ux.FormPanel({
+            border: false, autoScroll: true,
+            bodyStyle: "padding: 20px; background: #fff;",
+            labelWidth: 140,
+            defaults: { anchor: "100%" },
+            items: [
+                { xtype: "syno_fieldset", title: T("drive:section_target"), defaults: { anchor: "100%" }, items: [
+                    { xtype: "container", fieldLabel: T("drive:label_target"), layout: "hbox",
+                      items: [this.targetField, this.browseBtn] },
+                    help("drive:help_target")
+                ]},
+                { xtype: "syno_fieldset", title: T("drive:section_sync"), defaults: { anchor: "100%" }, items: [
+                    { xtype: "syno_combobox", fieldLabel: T("drive:label_poll"), name: "drive_poll",
+                      store: new Ext.data.ArrayStore({ fields: ["val", "label"], data: [
+                          [1, T("drive:poll_minute")], [5, T("drive:poll_minutes", [5])],
+                          [15, T("drive:poll_minutes", [15])], [30, T("drive:poll_minutes", [30])],
+                          [60, T("drive:poll_hour")]
+                      ]}),
+                      displayField: "label", valueField: "val",
+                      mode: "local", triggerAction: "all", editable: false, value: 5 },
+                    help("drive:help_poll"),
+                    { xtype: "syno_combobox", fieldLabel: T("drive:label_remote_delete"), name: "drive_remote_delete",
+                      store: new Ext.data.ArrayStore({ fields: ["val", "label"], data: [
+                          ["trash", T("drive:remote_delete_trash")],
+                          ["keep", T("drive:remote_delete_keep")]
+                      ]}),
+                      displayField: "label", valueField: "val",
+                      mode: "local", triggerAction: "all", editable: false, value: "trash" },
+                    help("drive:help_remote_delete")
+                ]}
+            ]
+        });
+        var cfg = Ext.apply({
+            title: T("tab:settings"),
+            layout: "fit",
+            border: false,
+            items: [this.form],
+            fbar: { items: [this.saveBtn] },
+            listeners: { activate: function () { if (self.accountId) self.load(); } }
+        }, config);
+        delete cfg.appWin;
+        this.appWin = config.appWin;
+        this.callParent([cfg]);
+    },
+
+    _field: function (name) {
+        return this.form.getForm().findField(name);
+    },
+
+    loadAccount: function (accountData) {
+        this.accountId = accountData.id;
+        if (this.isVisible()) this.load();
+    },
+
+    clearAccount: function () {
+        this.accountId = null;
+    },
+
+    setSyncRunning: function (running) {
+        this.saveBtn.setDisabled(running);
+    },
+
+    load: function () {
+        var self = this, accountId = this.accountId;
+        this.appWin.apiRequest("drive", { action: "get", account_id: accountId }, function (success, data) {
+            if (!success || accountId !== self.accountId) return;
+            var s = data.settings || {};
+            self.targetField.setValue(s.target_dir || "");
+            self._field("drive_poll").setValue(s.poll_minutes || 5);
+            self._field("drive_remote_delete").setValue(s.remote_delete || "trash");
+        });
+    },
+
+    save: function () {
+        var self = this, T = SYNO.SDS.iCloudSync._T;
+        this.saveBtn.setDisabled(true);
+        this.appWin.apiRequest("drive", {
+            action: "set", account_id: this.accountId,
+            settings: Ext.encode({
+                target_dir: this.targetField.getValue(),
+                poll_minutes: this._field("drive_poll").getValue(),
+                remote_delete: this._field("drive_remote_delete").getValue()
+            })
+        }, function (success, data, errMsg) {
+            self.saveBtn.setDisabled(false);
+            if (!success) {
+                SYNO.SDS.iCloudSync._showMsg(T("overview:status_error"),
+                    Ext.util.Format.htmlEncode(errMsg || T("settings:error_save_failed")), "error");
+                return;
+            }
+            SYNO.SDS.iCloudSync._showMsg(T("drive:tab"), T("drive:msg_saved"), "info");
+        });
+    },
+
+    _chooseFolder: function () {
+        var self = this;
+        try {
+            var chooser = new SYNO.SDS.Utils.FileChooser.Chooser({
+                owner: this.appWin,
+                title: SYNO.SDS.iCloudSync._T("settings:chooser_title"),
+                usage: { type: "chooseDir" },
+                folderToolbar: true,
+                listeners: {
+                    choose: function (ch, path) {
+                        var p = (path && path.path) ? path.path : (typeof path === "string" ? path : "");
+                        if (p) self.targetField.setValue(p.charAt(0) === "/" ? p : "/" + p);
+                        ch.close();
+                    }
+                }
+            });
+            chooser.open();
+        } catch (e) {
+            Ext.Msg.prompt(SYNO.SDS.iCloudSync._T("settings:prompt_title"),
+                SYNO.SDS.iCloudSync._T("settings:prompt_instruction"), function (btn, text) {
+                    if (btn === "ok" && text) self.targetField.setValue(text);
+                }, this, false, this.targetField.getValue());
+        }
+    }
+});
+
+// --- Account page: connection, services, short status of both ---
+Ext.define("SYNO.SDS.iCloudSync.AccountTab", {
+    extend: "Ext.Panel",
+
+    // Same look as the photo overview: status card, then detail cards
+    constructor: function (config) {
+        var self = this;
+        this.accountData = null;
+        var cfg = Ext.apply({
+            title: SYNO.SDS.iCloudSync._T("tab:account"),
+            border: false,
+            autoScroll: true,
+            bodyStyle: "background: #f5f8fb;",
+            html: "",
+            listeners: { activate: function () { self.refresh(); } }
+        }, config);
+        delete cfg.appWin;
+        this.appWin = config.appWin;
+        this.callParent([cfg]);
+        SYNO.SDS.iCloudSync._bindActions(this, function (action) {
+            if (action === "reauth") SYNO.SDS.iCloudSync.triggerReauth();
+            else SYNO.SDS.iCloudSync.toggleService(action);
+        });
+    },
+
+    loadAccount: function (accountData) {
+        this.accountData = accountData;
+        if (this.isVisible()) this.refresh();
+    },
+
+    clearAccount: function () {
+        var T = SYNO.SDS.iCloudSync._T;
+        this.accountData = null;
+        if (this.body) {
+            this.body.update('<div style="text-align: center; padding: 60px 20px; color: #999;">' +
+                '<div style="font-size: 48px; margin-bottom: 16px;">☁</div>' +
+                '<h2 style="color: #555; margin-bottom: 8px;">' + T("app:title") + '</h2>' +
+                '<p>' + T("overview:empty_subtitle") + '</p></div>');
+        }
+    },
+
+    refresh: function () {
+        var self = this, a = this.accountData;
+        if (!a) {
+            this.clearAccount();
+            return;
+        }
+        var photos = null, drive = null, pending = 2;
+        var done = function () { if (--pending === 0 && self.accountData === a) self._render(photos, drive); };
+        this.appWin.apiRequest("sync", { action: "status", account_id: a.id }, function (ok, d) { if (ok) photos = d; done(); });
+        this.appWin.apiRequest("drive", { action: "get", account_id: a.id }, function (ok, d) { if (ok) drive = d; done(); });
+    },
+
+    _render: function (photos, drive) {
+        var T = SYNO.SDS.iCloudSync._T, enc = Ext.util.Format.htmlEncode, D = SYNO.SDS.iCloudSync.Drive;
+        var a = this.accountData, sv = a.services || { photos: true, drive: false };
+        var when = SYNO.SDS.iCloudSync.fmtDate;
+
+        var icon, title, sub, btn = "", statusTxt;
+        if (a.status === "authenticated") {
+            icon = "ics-icon-ok"; title = T("overview:status_signed_in"); sub = T("overview:status_connected");
+            statusTxt = '<span class="ics-status-ok">' + T("overview:status_signed_in") + '</span>';
+        } else if (a.status === "pending_2fa") {
+            icon = "ics-icon-warn"; title = T("overview:status_pending_2fa"); sub = T("overview:status_2fa_pending_msg");
+            btn = "ics-btn-blue";
+            statusTxt = '<span class="ics-status-warn">' + T("overview:status_wait_2fa") + '</span>';
+        } else {
+            icon = "ics-icon-err"; title = T("overview:status_reauth_needed"); sub = T("overview:status_session_expired");
+            btn = "ics-btn-red";
+            statusTxt = '<span class="ics-status-err">' + T("overview:status_reauth_needed") + '</span>';
+        }
+        var btnHtml = btn ? '<div style="margin-top: 12px;"><a href="#" class="ics-ov-action-btn ' + btn +
+            ' ics-act" data-ics="reauth">' + T("overview:btn_reauth") + '</a></div>' : "";
+
+        var photoInfo = "—";
+        if (photos) {
+            var m = photos.manifest || {};
+            photoInfo = T("account:photos_summary", [(m.total_synced || 0).toLocaleString(), D.fmtSize(m.total_size),
+                                                      when(photos.finished_at || m.last_sync)]);
+        }
+        var driveInfo = "—";
+        if (drive) {
+            var st = drive.stats || {}, p = drive.progress || {};
+            driveInfo = !drive.settings.target_dir ? T("drive:status_no_target")
+                : T("account:drive_summary", [(st.files || 0).toLocaleString(), D.fmtSize(st.size), when(st.last_run || p.finished_at)]);
+        }
+        var service = function (key, on, label, info) {
+            return '<tr><td style="width: 160px;"><span class="ics-act" data-ics="' + key + '" ' +
+                'style="display: inline-flex; align-items: center; gap: 10px; cursor: pointer; color: #333;">' +
+                '<span class="' + (on ? "syno-ux-checkbox-checked" : "syno-ux-checkbox") + '" style="width:16px;height:16px;"></span>' +
+                '<span class="ics-nav-ico ics-nav-ico-' + key + '"></span>' + label + '</span></td>' +
+                '<td>' + (on ? info : '<span style="color:#999;">' + T("account:service_off") + '</span>') + '</td></tr>';
+        };
+
+        this.body.update('<div style="padding: 20px;">' +
+            '<div class="ics-card" style="padding: 28px 32px;">' +
+            '<div style="display: flex; align-items: center; gap: 20px;">' +
+            '<div class="ics-status-icon ' + icon + '"></div>' +
+            '<div style="flex: 1;"><div class="ics-status-title">' + title + '</div>' +
+            '<div class="ics-status-subtitle">' + sub + '</div>' + btnHtml + '</div>' +
+            '</div></div>' +
+            '<div class="ics-card"><div class="ics-card-title">' + T("account:services") + '</div>' +
+            '<table class="ics-info-table">' +
+            service("photos", sv.photos, T("nav:photos"), photoInfo) +
+            service("drive", sv.drive, T("nav:drive"), driveInfo) +
+            '</table><div style="font-size: 11px; color: #888; margin-top: 10px;">' + T("account:services_help") + '</div></div>' +
+            '<div class="ics-card"><div class="ics-card-title">' + T("overview:card_connection_info") + '</div>' +
+            '<table class="ics-info-table">' +
+            '<tr><td>' + T("overview:label_cloud_type") + '</td><td>' + T("overview:value_apple_icloud") + '</td></tr>' +
+            '<tr><td>' + T("overview:label_apple_id") + '</td><td>' + enc(a.apple_id) + '</td></tr>' +
+            '<tr><td>' + T("overview:label_status") + '</td><td>' + statusTxt + '</td></tr>' +
+            '</table></div></div>');
+    }
+});
+
+// Switches a service of the account shown on the account page
+SYNO.SDS.iCloudSync.toggleService = function (key) {
+    var appWin = SYNO.SDS.iCloudSync._activeAppWin;
+    var tab = appWin && appWin.detailPanel && appWin.detailPanel.accountTab;
+    if (!tab || !tab.accountData) return;
+    var a = tab.accountData, sv = a.services || {};
+    var params = { action: "set_services", account_id: a.id };
+    params[key] = sv[key] ? "0" : "1";
+    appWin.apiRequest("account", params, function (success, data) {
+        if (!success) return;
+        a.services = data.services;
+        appWin.accountList.refreshAccounts(a.id);
+    });
+};
 
 Ext.define("SYNO.SDS.iCloudSync.LogViewer", {
     extend: "Ext.Panel",
@@ -4573,25 +5426,9 @@ Ext.define("SYNO.SDS.iCloudSync.AccountWizard", {
     },
 
     onAuthComplete: function () {
-        var self = this;
         var accountId = this.pendingAccountId || this.reAuthAccountId;
-        this.appWin.apiRequest("account", { action: "list" }, function (success, data) {
-            if (success && data && data.accounts) {
-                self.accountList.accountStore.loadData(data.accounts);
-                if (self.accountList.dataView && self.accountList.dataView.refresh) {
-                    self.accountList.dataView.refresh();
-                }
-                var idx = self.accountList.accountStore.findExact("id", accountId);
-                if (idx >= 0 && self.appWin.detailPanel) {
-                    var rec = self.accountList.accountStore.getAt(idx);
-                    self.accountList.selectedAccount = rec;
-                    self.accountList.dataView.select(idx);
-                    self.accountList.enableRemoveBtn(true);
-                    self.appWin.detailPanel.loadAccount(rec.data);
-                }
-            }
-            self.appWin.loadStatus();
-        });
+        this.accountList.refreshAccounts(accountId);
+        this.appWin.loadStatus();
         this.close();
     }
 });

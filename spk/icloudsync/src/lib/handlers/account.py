@@ -5,6 +5,7 @@ Actions:
   list    — List all configured accounts
   remove  — Remove an account by account_id
   get     — Get details for a single account
+  set_services — Switch the services of an account (photos=0|1, drive=0|1)
 """
 import sys
 import os
@@ -21,6 +22,8 @@ def handle(params):
         return _list_accounts()
     if action == "remove":
         return _remove_account(params)
+    if action == "set_services":
+        return _set_services(params)
     if action == "get":
         return _get_account(params)
 
@@ -36,6 +39,7 @@ def _list_accounts():
             "apple_id": acc.get("apple_id"),
             "status": acc.get("status", "unknown"),
             "photo_count": acc.get("photo_count", 0),
+            "services": _services(acc),
         })
     return {"success": True, "data": {"accounts": safe_accounts}}
 
@@ -88,3 +92,25 @@ def _remove_account(params):
         "success": True,
         "data": {"message": "Account removed", "account_id": account_id}
     }
+
+
+def _services(acc):
+    """Which services of an account are on (photos default on, Drive off)."""
+    return {"photos": acc.get("photos_enabled", True) is not False,
+            "drive": bool(config_manager.get_drive_settings(acc["id"])["enabled"])}
+
+
+def _set_services(params):
+    account_id = params.getvalue("account_id", "").strip()
+    account = config_manager.get_account(account_id) if account_id else None
+    if not account:
+        return {"success": False, "error": {"code": 204, "message": "Account not found"}}
+    photos = params.getvalue("photos", "")
+    drive = params.getvalue("drive", "")
+    if photos in ("0", "1"):
+        config_manager.update_account(account_id, {"photos_enabled": photos == "1"})
+    if drive in ("0", "1"):
+        settings = config_manager.get_drive_settings(account_id)
+        settings["enabled"] = drive == "1"
+        config_manager.save_drive_settings(account_id, settings)
+    return {"success": True, "data": {"services": _services(config_manager.get_account(account_id))}}
