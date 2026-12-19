@@ -19,7 +19,9 @@ import logging
 import os
 import time
 
-from drive_client import ROOT, DriveError, full_name
+import config_manager
+import notifier
+from drive_client import ROOT, DriveError, content_tag, full_name
 
 LOGGER = logging.getLogger("drive_local")
 
@@ -55,6 +57,10 @@ class Changes:
         self.new_dirs = []      # _NewDir trees directly below known folders
         self.moved_files = []   # (row, parent_fid, name, path, stat)
         self.moved_dirs = []    # (fid, parent_fid, name, inode)
+        # Stage 3 candidates — acted on only with local_delete switched on
+        self.deleted_files = []  # manifest rows whose file is gone here
+        self.deleted_dirs = []   # topmost synced folders gone here
+        self.unverified_dirs = 0  # gone, but never seen here: never deleted
         self.unsettled = 0
 
     def any(self):
@@ -76,13 +82,16 @@ def scan(m, sel, target, dry=False):
     for f, v in folders.items():
         children.setdefault(v["parent"], {})[v["name"]] = f
     sync_fids = [f for f in [ROOT] + list(folders) if sel.state(f) == SYNC]
-    missing_rows, missing_dirs = {}, {}
+    missing_rows, missing_dirs, gone_rows = {}, {}, []
 
     # Known folders that vanished here: candidates for a folder move
+    gone_dirs = []
     for f, v in folders.items():
         rel = path_of(f)
-        if rel is not None and v.get("inode") and not os.path.isdir(os.path.join(target, rel)):
-            missing_dirs[v["inode"]] = f
+        if rel is not None and not os.path.isdir(os.path.join(target, rel)):
+            gone_dirs.append(f)
+            if v.get("inode"):
+                missing_dirs[v["inode"]] = f
 
     def walk_new(nd):
         try:
@@ -121,6 +130,7 @@ def scan(m, sel, target, dry=False):
         seen = set()
         for e in entries:
             if excluded(e.name) or e.is_symlink():
+                seen.add(e.name)  # present: never read as "deleted here"
                 continue
             if e.is_dir():
                 if e.name in known_dirs:
@@ -151,17 +161,50 @@ def scan(m, sel, target, dry=False):
             else:
                 ch.modified.append((row, e.path, st))
         for name, row in rows.items():
-            if name not in seen and row.get("local_inode"):
-                missing_rows[row["local_inode"]] = row
+            if name not in seen:
+                gone_rows.append(row)
+                if row.get("local_inode"):
+                    missing_rows[row["local_inode"]] = row
 
     # A "new" file with the inode and size of a vanished one was moved here
+    moved_ids = set()
     for fid, name, path, st in new_files_all:
         row = missing_rows.get(st.st_ino)
         if row and row.get("local_size") == st.st_size:
             ch.moved_files.append((row, fid, name, path, st))
+            moved_ids.add(row["docwsid"])
             del missing_rows[st.st_ino]
         else:
             ch.new_files.append((fid, name, path, st))
+
+    # What is left vanished for real (stage 3 candidates)
+    ch.deleted_files = [r for r in gone_rows if r["docwsid"] not in moved_ids]
+    moved_dirs = {d[0] for d in ch.moved_dirs}
+    eligible, unverified = set(), set()
+    for f in set(gone_dirs) - moved_dirs:
+        if not folders[f].get("inode"):
+            # Never seen here (two-way scans record it): could be a rename
+            # we cannot recognise — never delete such a folder
+            unverified.add(f)
+        elif sel.state(f) == SYNC:
+            # Transit folders hold unselected content and never go as a whole
+            eligible.add(f)
+    ch.unverified_dirs = len(unverified)
+
+    def below_unverified(f):
+        p, depth = folders[f]["parent"], 0
+        while p in folders and depth < 200:
+            if p in unverified:
+                return True
+            p, depth = folders[p]["parent"], depth + 1
+        return False
+
+    # Only the topmost of a vanished subtree; below a vanished transit
+    # folder its selected subfolders are candidates of their own
+    ch.deleted_dirs = [f for f in eligible
+                       if folders[f]["parent"] not in eligible and not below_unverified(f)]
+    # Files in a folder that may only have been renamed stay too
+    ch.deleted_files = [r for r in ch.deleted_files if r["parent"] not in unverified]
     return ch
 
 
@@ -188,6 +231,11 @@ class LocalSync:
             self.m.commit()
             # Paths below moved folders changed: look again before uploading
             ch = scan(self.m, Selection(self.s.settings, self.m.all_folders()), self.target)
+        if self.s.settings.get("local_delete") == "trash" and not self.s.stopped():
+            self._deletions(ch)
+        elif ch.deleted_files or ch.deleted_dirs:
+            LOGGER.debug("iCloud Drive: %d file(s) and %d folder(s) deleted on the NAS — not passed on "
+                        "(deleting in iCloud is off)", len(ch.deleted_files), len(ch.deleted_dirs))
         todo = len(ch.new_files) + len(ch.modified) + sum(self._count(nd) for nd in ch.new_dirs)
         if todo:
             self.p.phase = "upload"
@@ -238,6 +286,138 @@ class LocalSync:
     def _skip(self, path, st, why):
         LOGGER.warning("Not uploaded: %s (%s)", os.path.relpath(path, self.target), why)
         self.skip[os.path.relpath(path, self.target)] = _stamp(st)
+
+    # --- deletions (stage 3, only with local_delete switched on) ---
+
+    def _deletions(self, ch):
+        """Pass files/folders deleted on the NAS on to iCloud's trash.
+
+        Guards: never on an empty or missing target folder; the delete
+        brake; a file only if its iCloud content is still what was synced;
+        a folder only if everything in it in iCloud is known and unchanged
+        (an unselected subfolder or a newer file keeps it).
+        """
+        from drive_engine import BRAKE_MIN_FILES, BRAKE_RATIO, _DriveSync
+        files, dirs = ch.deleted_files, ch.deleted_dirs
+        if not files and not dirs:
+            return
+        try:
+            present = [n for n in os.listdir(self.target) if not excluded(n)]
+        except OSError:
+            present = []
+        if not present:
+            LOGGER.warning("iCloud Drive: target folder is empty or missing — nothing is deleted in iCloud")
+            return
+        folders = self.m.all_folders()
+        count = len(files) + sum(len(self.m.files_in(sub)) for f in dirs
+                                 for sub in _DriveSync._subtree(folders, f))
+        total = self.m.stats()["files"]
+        if count > BRAKE_MIN_FILES and count > total * BRAKE_RATIO and not self.m.get("allow_local_deletes"):
+            LOGGER.warning("iCloud Drive: %d of %d files were deleted on the NAS — held back "
+                           "(confirm in the iCloud Drive tab)", count, total)
+            self.p.pending_local_deletes = count
+            self.p.warnings.append("%d deletions on the NAS held back" % count)
+            self.m.set("pending_local_deletes", count)
+            apple_id = (config_manager.get_account(self.s.account_id) or {}).get("apple_id", "")
+            notifier.notify(self.s.account_id, "drive_brake_local", "drive_brake_local_title",
+                            "drive_brake_local_msg", args=[apple_id, count], throttle_hours=24,
+                            apple_id=apple_id)
+            return
+        self.m.set("allow_local_deletes", None)
+        self.m.set("pending_local_deletes", None)
+        notifier.clear_marker(self.s.account_id, "drive_brake_local")
+        self._delete_files(files)
+        for f in dirs:
+            if self.s.stopped():
+                return
+            self._delete_folder(f, folders)
+        self.m.commit()
+
+    def _delete_files(self, rows):
+        listed = self.drive.folders(sorted({r["parent"] for r in rows}))
+        todo = []
+        for r in rows:
+            listing = listed.get(r["parent"])
+            if listing is None:
+                continue  # not readable now: decide next time
+            item = next((it for it in listing["items"] if it.get("docwsid") == r["docwsid"]), None)
+            if item is None:
+                self.m.delete_file(r["docwsid"])  # already gone in iCloud
+            elif content_tag(item.get("etag")) != content_tag(r["etag"]):
+                # Changed in iCloud since the last sync: keep it there, and
+                # read the folder again so it comes back down
+                LOGGER.warning("Deleted here but changed in iCloud, kept: %s", r["name"])
+                self.s.retry_folders.add(r["parent"])
+            else:
+                todo.append((item, r))
+        for i in range(0, len(todo), 50):
+            batch = todo[i:i + 50]
+            try:
+                self.drive.trash([it for it, _r in batch])
+            except Exception as e:
+                LOGGER.error("Could not move %d file(s) to the iCloud trash: %s", len(batch), e)
+                self.p.failed += len(batch)
+                continue
+            for _it, r in batch:
+                self.m.delete_file(r["docwsid"])
+                self.p.trashed += 1
+                LOGGER.info("Deleted on the NAS, moved to the iCloud trash: %s", r["name"])
+
+    def _delete_folder(self, fid, folders):
+        from drive_engine import _DriveSync
+        info = folders[fid]
+        subtree = _DriveSync._subtree(folders, fid)
+        if not self._tree_unchanged(fid, subtree):
+            # Unselected or newer items keep the folder in iCloud; the synced
+            # files that were deleted with it still go (each one verified)
+            LOGGER.warning("Folder deleted here, but in iCloud it holds unselected or newer items: "
+                           "its synced files go to the iCloud trash, the folder stays: %s/", info["name"])
+            self._delete_files([r for sub in subtree for r in self.m.files_in(sub)])
+            # Without a known inode it is not a candidate any more, so it is
+            # not checked again on every run
+            for sub in subtree:
+                self.m.set_folder_inode(sub, None)
+            return
+        try:
+            item = self._remote(info["parent"], "drivewsid", fid)
+            if item:
+                self.drive.trash([item])
+        except Exception as e:
+            LOGGER.error("Could not move folder %s to the iCloud trash: %s", info["name"], e)
+            self.p.failed += 1
+            return
+        n = 0
+        for sub in subtree:
+            for r in self.m.files_in(sub):
+                self.m.delete_file(r["docwsid"])
+                n += 1
+            self.m.delete_folder(sub)
+        self.p.trashed += n
+        LOGGER.info("Folder deleted on the NAS, moved to the iCloud trash: %s/ (%d file(s))", info["name"], n)
+
+    def _tree_unchanged(self, fid, subtree):
+        """True if every item below fid in iCloud is known to the manifest
+        with the content that was synced."""
+        queue, seen = [fid], set()
+        while queue:
+            batch, queue = queue[:20], queue[20:]
+            listed = self.drive.folders(batch)
+            if len(listed) < len(batch):
+                return False
+            for parent, listing in listed.items():
+                seen.add(parent)
+                for it in listing["items"]:
+                    if it.get("type") in ("FOLDER", "APP_LIBRARY"):
+                        if it["drivewsid"] not in subtree:
+                            return False  # unselected or new in iCloud
+                        if it["drivewsid"] not in seen:
+                            queue.append(it["drivewsid"])
+                        continue
+                    row = self.m.file(it.get("docwsid"))
+                    if not row or row["parent"] != parent or \
+                            content_tag(row["etag"]) != content_tag(it.get("etag")):
+                        return False
+        return True
 
     # --- moves ---
 

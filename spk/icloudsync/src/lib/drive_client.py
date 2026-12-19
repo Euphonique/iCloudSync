@@ -267,6 +267,14 @@ class DriveClient:
         return self._post(self._drivews + "/moveItems", {"destinationDrivewsId": dest_drivewsid, "items": [
             {"drivewsid": item["drivewsid"], "etag": item["etag"], "clientId": item["drivewsid"]}]})
 
+    def trash(self, items):
+        """Move files/folders to iCloud's "Recently Deleted" (restorable for
+        30 days). Never a permanent delete."""
+        if not items:
+            return None
+        return self._post(self._drivews + "/moveItemsToTrash", {"items": [
+            {"drivewsid": it["drivewsid"], "etag": it["etag"], "clientId": it["drivewsid"]} for it in items]})
+
     def upload(self, path, folder_docwsid, name, doc_id=None, allow_conflict=False):
         """Upload a local file into a folder.
 

@@ -4048,7 +4048,10 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
         var self = this, T = SYNO.SDS.iCloudSync._T;
         SYNO.SDS.iCloudSync._showDialog({
             title: T("drive:confirm_deletes_title"),
-            msg: T("drive:confirm_deletes", [this._pending || 0]),
+            // One confirmation releases both directions
+            msg: [this._pending ? T("drive:confirm_deletes", [this._pending]) : "",
+                  this._pendingLocal ? T("drive:confirm_local_deletes", [this._pendingLocal]) : ""]
+                .filter(Boolean).join("<br><br>"),
             level: "question", width: 520, height: 260,
             buttons: [
                 { text: T("common:cancel"), choice: "cancel" },
@@ -4077,6 +4080,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
         // idle, progress bar and stop button while a sync runs
         var icon, title, sub = [], btns = [], bar = "";
         this._pending = st.pending_deletes || p.pending_deletes || 0;
+        this._pendingLocal = st.pending_local_deletes || p.pending_local_deletes || 0;
 
         if (!s.target_dir) {
             icon = "ics-icon-idle"; title = T("drive:status_never");
@@ -4103,7 +4107,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
             icon = "ics-icon-err"; title = T("drive:status_error_title");
             sub.push(enc(p.error || ""));
         } else if (p.finished_at) {
-            icon = (p.failed || this._pending) ? "ics-icon-warn" : "ics-icon-ok";
+            icon = (p.failed || this._pending || this._pendingLocal) ? "ics-icon-warn" : "ics-icon-ok";
             title = T("overview:status_uptodate");
             sub.push(T("overview:status_connected"));
         } else {
@@ -4117,10 +4121,13 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
         if (this._pending) {
             sub.push('<span style="color:#b8860b;">' + T("drive:pending_deletes", [this._pending]) + "</span>");
         }
+        if (this._pendingLocal) {
+            sub.push('<span style="color:#b8860b;">' + T("drive:pending_local_deletes", [this._pendingLocal]) + "</span>");
+        }
         if (!running) {
             btns.push(this._btn("start", T("overview:btn_sync_now"), "ics-btn-blue", !ready));
             btns.push(this._btn("full", T("drive:btn_full"), "", !ready));
-            if (this._pending) btns.push(this._btn("confirm", T("drive:btn_confirm_deletes"), "ics-btn-red"));
+            if (this._pending || this._pendingLocal) btns.push(this._btn("confirm", T("drive:btn_confirm_deletes"), "ics-btn-red"));
         }
 
         // Same rows, labels and order as the photo status page
@@ -4633,8 +4640,14 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
                           ["two_way", T("drive:mode_two_way")]
                       ]}),
                       displayField: "label", valueField: "val",
-                      mode: "local", triggerAction: "all", editable: false, value: "download" },
+                      mode: "local", triggerAction: "all", editable: false, value: "download",
+                      listeners: { select: function (c, rec) { self._modeUi(rec.get("val")); } } },
                     help("drive:help_mode"),
+                    // Stage 3: off unless switched on here, only in two-way mode
+                    { xtype: "syno_checkbox", fieldLabel: " ", labelSeparator: "", name: "drive_local_delete",
+                      boxLabel: T("drive:checkbox_local_delete"), disabled: true,
+                      listeners: { check: function (cb, on) { if (on) self._confirmLocalDelete(cb); } } },
+                    help("drive:help_local_delete"),
                     { xtype: "syno_combobox", fieldLabel: T("drive:label_poll"), name: "drive_poll",
                       store: new Ext.data.ArrayStore({ fields: ["val", "label"], data: [
                           [1, T("drive:poll_minute")], [5, T("drive:poll_minutes", [5])],
@@ -4689,7 +4702,32 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
                 self._field("drive_poll").setValue(s.poll_minutes || 5);
                 self._field("drive_mode").setValue(s.mode || "download");
                 self._savedMode = s.mode || "download";
+                self._applying = true;
+                self._field("drive_local_delete").setValue(s.local_delete === "trash");
+                self._applying = false;
+                self._modeUi(s.mode || "download");
             }
+        });
+    },
+
+    // Deleting in iCloud only makes sense when NAS changes go to iCloud
+    _modeUi: function (mode) {
+        var cb = this._field("drive_local_delete");
+        if (cb) cb.setDisabled(mode !== "two_way");
+    },
+
+    // The one step that removes files from iCloud: confirm when switched on
+    _confirmLocalDelete: function (cb) {
+        if (this._applying) return;
+        var T = SYNO.SDS.iCloudSync._T;
+        SYNO.SDS.iCloudSync._showDialog({
+            title: T("drive:confirm_local_delete_title"), msg: T("drive:confirm_local_delete"),
+            level: "question", width: 540, height: 300,
+            buttons: [
+                { text: T("common:cancel"), choice: "cancel" },
+                { text: T("drive:btn_local_delete"), primary: true, choice: "ok" }
+            ],
+            onClick: function (choice) { if (choice !== "ok") cb.setValue(false); }
         });
     },
 
@@ -4698,7 +4736,8 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
         var self = this, T = SYNO.SDS.iCloudSync._T;
         var values = this.part === "target"
             ? { target_dir: this.targetField.getValue(), remote_delete: this._field("drive_remote_delete").getValue() }
-            : { poll_minutes: this._field("drive_poll").getValue(), mode: this._field("drive_mode").getValue() };
+            : { poll_minutes: this._field("drive_poll").getValue(), mode: this._field("drive_mode").getValue(),
+                local_delete: this._field("drive_local_delete").getValue() ? "trash" : "off" };
         // From here on the app writes to iCloud Drive: confirm once
         if (values.mode === "two_way" && this._savedMode !== "two_way" && confirmed !== true) {
             SYNO.SDS.iCloudSync._showDialog({

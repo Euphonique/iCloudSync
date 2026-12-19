@@ -47,6 +47,7 @@ def handle(params):
         m = DriveManifest(account_id)
         try:
             m.set("allow_deletes", 1)
+            m.set("allow_local_deletes", 1)
             m.set("needs_full", 1)
         finally:
             m.close()
@@ -68,6 +69,7 @@ def _get(account_id):
         stats["last_full"] = int(float(m.get("last_full", 0) or 0))
         stats["last_run"] = int(float(m.get("last_run", 0) or 0))
         stats["pending_deletes"] = int(m.get("pending_deletes", 0) or 0)
+        stats["pending_local_deletes"] = int(m.get("pending_local_deletes", 0) or 0)
     finally:
         m.close()
     settings = config_manager.get_drive_settings(account_id)
@@ -101,6 +103,8 @@ def _set(account_id, params):
     settings = dict(old)
     if "enabled" in data:
         settings["enabled"] = bool(data["enabled"])
+    if data.get("local_delete") in config_manager.DRIVE_LOCAL_DELETE:
+        settings["local_delete"] = data["local_delete"]
     if data.get("mode") in config_manager.DRIVE_MODES:
         settings["mode"] = data["mode"]
     if data.get("remote_delete") in config_manager.DRIVE_REMOTE_DELETE:

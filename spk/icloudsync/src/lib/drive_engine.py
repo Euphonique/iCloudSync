@@ -50,7 +50,7 @@ class DriveProgress:
     FIELDS = ("status", "phase", "current", "folders_scanned", "files_total", "files_done",
               "bytes_total", "bytes_done", "failed", "moved", "deleted", "conflicts",
               "pending_deletes", "full_scan", "started_at", "finished_at", "error", "warnings",
-              "uploaded", "upload_total")
+              "uploaded", "upload_total", "trashed", "pending_local_deletes")
 
     def __init__(self, account_id):
         self.account_id = account_id
@@ -60,7 +60,7 @@ class DriveProgress:
         self.folders_scanned = self.files_total = self.files_done = 0
         self.bytes_total = self.bytes_done = 0
         self.failed = self.moved = self.deleted = self.conflicts = self.pending_deletes = 0
-        self.uploaded = self.upload_total = 0
+        self.uploaded = self.upload_total = self.trashed = self.pending_local_deletes = 0
         self.full_scan = False
         self.started_at = self.finished_at = 0
         self.error = ""
@@ -513,8 +513,9 @@ class _DriveSync:
         p.save()
         # Survives the reset of the progress file when the next run starts
         self.m.set("last_run", p.finished_at)
-        LOGGER.info("iCloud Drive %s: %d downloaded, %d uploaded, %d moved, %d deleted, %d conflict(s), %d failed%s",
-                    p.status, p.files_done, p.uploaded, p.moved, p.deleted, p.conflicts, p.failed,
+        LOGGER.info("iCloud Drive %s: %d downloaded, %d uploaded, %d moved, %d deleted, %d deleted in iCloud, "
+                    "%d conflict(s), %d failed%s",
+                    p.status, p.files_done, p.uploaded, p.moved, p.deleted, p.trashed, p.conflicts, p.failed,
                     ", %d deletion(s) held back" % p.pending_deletes if p.pending_deletes else "")
         return p
 
