@@ -44,12 +44,18 @@ SYNO.SDS.iCloudSync._showDialog = function (opts) {
                   : level === "question" ? "?"
                   : "i";
 
+    // "warning": red triangle, for steps that delete data
+    var iconHtml = level === "warning"
+        ? '<svg width="38" height="36" viewBox="0 0 38 36"><path d="M19 2 L36.5 33 H1.5 Z" fill="#e04040" ' +
+          'stroke="#e04040" stroke-width="3" stroke-linejoin="round"/><rect x="17.2" y="12" width="3.6" height="11" ' +
+          'rx="1.8" fill="#fff"/><circle cx="19" cy="28" r="2.1" fill="#fff"/></svg>'
+        : '<div style="width:36px;height:36px;border-radius:50%;background:' + iconColor +
+          ';color:#fff;font-size:22px;line-height:36px;text-align:center;font-weight:bold;">' +
+          iconChar + '</div>';
     var bodyHtml =
         '<table style="width:100%;border-collapse:collapse;">' +
         '<tr><td style="vertical-align:top;width:48px;padding:4px 12px 4px 4px;">' +
-        '<div style="width:36px;height:36px;border-radius:50%;background:' + iconColor +
-        ';color:#fff;font-size:22px;line-height:36px;text-align:center;font-weight:bold;">' +
-        iconChar + '</div>' +
+        iconHtml +
         '</td><td style="vertical-align:top;padding:4px 0 0 0;font-size:13px;line-height:1.45;">' +
         opts.msg + '</td></tr></table>';
 
@@ -59,7 +65,8 @@ SYNO.SDS.iCloudSync._showDialog = function (opts) {
     var btnItems = btnDefs.map(function (b) {
         return new SYNO.ux.Button({
             text: b.text,
-            btnStyle: b.primary ? "blue" : "",
+            // danger: red button for the step that deletes data
+            btnStyle: b.danger ? "red" : b.primary ? "blue" : "",
             handler: function () {
                 win.close();
                 if (opts.onClick) opts.onClick(b.choice);
@@ -83,7 +90,9 @@ SYNO.SDS.iCloudSync._showDialog = function (opts) {
             bodyStyle: "padding:18px 20px;background:#fff;",
             html: bodyHtml
         }],
-        fbar: { items: btnItems }
+        // Buttons 20 px from the right and bottom edge, like the text's
+        // padding (the toolbar alone leaves 9 px right, 3 px bottom)
+        fbar: { items: btnItems, style: "padding: 0 11px 17px 0;" }
     });
     win.show();
     return win;
@@ -4052,10 +4061,10 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
             msg: [this._pending ? T("drive:confirm_deletes", [this._pending]) : "",
                   this._pendingLocal ? T("drive:confirm_local_deletes", [this._pendingLocal]) : ""]
                 .filter(Boolean).join("<br><br>"),
-            level: "question", width: 520, height: 260,
+            level: "warning", width: 520, height: 260,
             buttons: [
                 { text: T("common:cancel"), choice: "cancel" },
-                { text: T("drive:btn_confirm_deletes"), primary: true, choice: "ok" }
+                { text: T("drive:btn_confirm_deletes"), primary: true, danger: true, choice: "ok" }
             ],
             onClick: function (choice) {
                 if (choice !== "ok") return;
@@ -4722,10 +4731,10 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
         var T = SYNO.SDS.iCloudSync._T;
         SYNO.SDS.iCloudSync._showDialog({
             title: T("drive:confirm_local_delete_title"), msg: T("drive:confirm_local_delete"),
-            level: "question", width: 540, height: 300,
+            level: "warning", width: 540, height: 300,
             buttons: [
                 { text: T("common:cancel"), choice: "cancel" },
-                { text: T("drive:btn_local_delete"), primary: true, choice: "ok" }
+                { text: T("drive:btn_local_delete"), primary: true, danger: true, choice: "ok" }
             ],
             onClick: function (choice) { if (choice !== "ok") cb.setValue(false); }
         });
