@@ -4085,6 +4085,10 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
             icon = "ics-icon-syncing"; title = T("overview:status_syncing");
             if (p.status === "starting") {
                 bar = SYNO.SDS.iCloudSync.progressHtml(0, T("overview:status_starting"));
+            } else if (p.phase === "upload" && p.upload_total) {
+                var upct = Math.min(100, Math.round((p.uploaded || 0) * 100 / p.upload_total));
+                bar = SYNO.SDS.iCloudSync.progressHtml(upct, upct + "% — " + T("drive:phase_upload",
+                    [p.uploaded || 0, p.upload_total]) + (p.current ? "<br>" + enc(p.current) : ""));
             } else if (p.phase === "download" && p.files_total) {
                 var pct = p.bytes_total ? Math.min(100, Math.round((p.bytes_done || 0) * 100 / p.bytes_total))
                                         : Math.round((p.files_done || 0) * 100 / p.files_total);
@@ -4623,6 +4627,14 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
                 ]}
             ] : [
                 { xtype: "syno_fieldset", title: T("drive:section_sync"), defaults: { anchor: "100%" }, items: [
+                    { xtype: "syno_combobox", fieldLabel: T("drive:label_mode"), name: "drive_mode",
+                      store: new Ext.data.ArrayStore({ fields: ["val", "label"], data: [
+                          ["download", T("drive:mode_download")],
+                          ["two_way", T("drive:mode_two_way")]
+                      ]}),
+                      displayField: "label", valueField: "val",
+                      mode: "local", triggerAction: "all", editable: false, value: "download" },
+                    help("drive:help_mode"),
                     { xtype: "syno_combobox", fieldLabel: T("drive:label_poll"), name: "drive_poll",
                       store: new Ext.data.ArrayStore({ fields: ["val", "label"], data: [
                           [1, T("drive:poll_minute")], [5, T("drive:poll_minutes", [5])],
@@ -4675,16 +4687,31 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
                 self._field("drive_remote_delete").setValue(s.remote_delete || "trash");
             } else {
                 self._field("drive_poll").setValue(s.poll_minutes || 5);
+                self._field("drive_mode").setValue(s.mode || "download");
+                self._savedMode = s.mode || "download";
             }
         });
     },
 
     // Each part sends only its own fields; the handler keeps the others
-    save: function () {
+    save: function (confirmed) {
         var self = this, T = SYNO.SDS.iCloudSync._T;
         var values = this.part === "target"
             ? { target_dir: this.targetField.getValue(), remote_delete: this._field("drive_remote_delete").getValue() }
-            : { poll_minutes: this._field("drive_poll").getValue() };
+            : { poll_minutes: this._field("drive_poll").getValue(), mode: this._field("drive_mode").getValue() };
+        // From here on the app writes to iCloud Drive: confirm once
+        if (values.mode === "two_way" && this._savedMode !== "two_way" && confirmed !== true) {
+            SYNO.SDS.iCloudSync._showDialog({
+                title: T("drive:confirm_two_way_title"), msg: T("drive:confirm_two_way"),
+                level: "question", width: 540, height: 280,
+                buttons: [
+                    { text: T("common:cancel"), choice: "cancel" },
+                    { text: T("drive:btn_two_way"), primary: true, choice: "ok" }
+                ],
+                onClick: function (choice) { if (choice === "ok") self.save(true); }
+            });
+            return;
+        }
         this.saveBtn.setDisabled(true);
         this.appWin.apiRequest("drive", {
             action: "set", account_id: this.accountId,
@@ -4696,6 +4723,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
                     Ext.util.Format.htmlEncode(errMsg || T("settings:error_save_failed")), "error");
                 return;
             }
+            if (values.mode) self._savedMode = values.mode;
             SYNO.SDS.iCloudSync._showMsg(T("drive:tab"), T("drive:msg_saved"), "info");
         });
     },

@@ -494,6 +494,7 @@ def save_immich_state(account_id, state):
 
 
 DRIVE_REMOTE_DELETE = ("trash", "keep")
+DRIVE_MODES = ("download", "two_way")
 
 
 def get_drive_settings(account_id):
@@ -507,6 +508,8 @@ def get_drive_settings(account_id):
     unticked one.
     """
     settings = {"enabled": False, "target_dir": "",
+                # download: iCloud -> NAS; two_way: NAS changes go to iCloud too
+                "mode": "download",
                 "root": True, "marks": {},
                 # deleted in iCloud -> local recycle bin, or keep local copy
                 "remote_delete": "trash",
@@ -525,6 +528,8 @@ def get_drive_settings(account_id):
                              for fid in saved.get("selected") or []}
     if not isinstance(settings["marks"], dict):
         settings["marks"] = {}
+    if settings["mode"] not in DRIVE_MODES:
+        settings["mode"] = "download"
     if settings["remote_delete"] not in DRIVE_REMOTE_DELETE:
         settings["remote_delete"] = "trash"
     return settings

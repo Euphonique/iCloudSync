@@ -101,6 +101,8 @@ def _set(account_id, params):
     settings = dict(old)
     if "enabled" in data:
         settings["enabled"] = bool(data["enabled"])
+    if data.get("mode") in config_manager.DRIVE_MODES:
+        settings["mode"] = data["mode"]
     if data.get("remote_delete") in config_manager.DRIVE_REMOTE_DELETE:
         settings["remote_delete"] = data["remote_delete"]
     if "root" in data:

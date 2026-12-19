@@ -1,0 +1,358 @@
+"""
+Drive local sync — stage 2: changes on the NAS go to iCloud.
+
+Runs after the iCloud -> NAS part of a run when the mode is "two_way".
+It scans the synced folders on the NAS against the manifest and
+
+- renames/moves in iCloud what was renamed/moved here (same inode), so a
+  rename does not end up as a second copy,
+- creates folders and uploads files that are new here,
+- replaces files changed here (upload with the existing document id).
+
+Deleting on the NAS is not passed on (stage 3). A file edited on both
+sides never gets here as an overwrite: the iCloud -> NAS part has already
+kept the NAS version as a conflict copy, which is then uploaded as a new
+file — both versions survive.
+"""
+import json
+import logging
+import os
+import time
+
+from drive_client import ROOT, DriveError, full_name
+
+LOGGER = logging.getLogger("drive_local")
+
+# Files modified more recently are probably still being written
+SETTLE_SECONDS = 60
+EXCLUDE_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini", "@eaDir", "#recycle", "#snapshot",
+                 ".SynologyWorkingDirectory", ".icloudsync-tmp", ".icloudsync-trash"}
+EXCLUDE_PREFIXES = ("._", "~$", ".~lock.", ".icloudsync")
+
+
+def excluded(name):
+    return name in EXCLUDE_NAMES or name.startswith(EXCLUDE_PREFIXES)
+
+
+def _stamp(st):
+    return "%d:%d" % (st.st_size, int(st.st_mtime))
+
+
+class _NewDir:
+    def __init__(self, parent, name, path, inode):
+        self.parent = parent  # drivewsid of a known folder, or a _NewDir
+        self.name = name
+        self.path = path
+        self.inode = inode
+        self.files = []       # (name, path, stat)
+        self.dirs = []
+
+
+class Changes:
+    def __init__(self):
+        self.new_files = []     # (parent_fid, name, path, stat)
+        self.modified = []      # (row, path, stat)
+        self.new_dirs = []      # _NewDir trees directly below known folders
+        self.moved_files = []   # (row, parent_fid, name, path, stat)
+        self.moved_dirs = []    # (fid, parent_fid, name, inode)
+        self.unsettled = 0
+
+    def any(self):
+        return bool(self.new_files or self.modified or self.new_dirs or self.moved_files or self.moved_dirs)
+
+
+def scan(m, sel, target, dry=False):
+    """Compare the synced folders on the NAS with the manifest.
+
+    dry: no writes (used by the scheduler's poll).
+    """
+    from drive_engine import SYNC, _DriveSync
+    folders = m.all_folders()
+    path_of = _DriveSync._path_fn(folders)
+    skip = json.loads(m.get("local_skip", "{}") or "{}")
+    now = time.time()
+    ch = Changes()
+    children = {}
+    for f, v in folders.items():
+        children.setdefault(v["parent"], {})[v["name"]] = f
+    sync_fids = [f for f in [ROOT] + list(folders) if sel.state(f) == SYNC]
+    missing_rows, missing_dirs = {}, {}
+
+    # Known folders that vanished here: candidates for a folder move
+    for f, v in folders.items():
+        rel = path_of(f)
+        if rel is not None and v.get("inode") and not os.path.isdir(os.path.join(target, rel)):
+            missing_dirs[v["inode"]] = f
+
+    def walk_new(nd):
+        try:
+            entries = list(os.scandir(nd.path))
+        except OSError:
+            return
+        for e in entries:
+            if excluded(e.name) or e.is_symlink():
+                continue
+            if e.is_dir():
+                sub = _NewDir(nd, e.name, e.path, e.inode())
+                nd.dirs.append(sub)
+                walk_new(sub)
+            elif e.is_file():
+                st = e.stat()
+                if now - st.st_mtime < SETTLE_SECONDS:
+                    ch.unsettled += 1
+                elif skip.get(os.path.relpath(e.path, target)) != _stamp(st):
+                    nd.files.append((e.name, e.path, st))
+
+    new_files_all = []
+    for fid in sync_fids:
+        rel = "" if fid == ROOT else path_of(fid)
+        if rel is None:
+            continue
+        d = os.path.join(target, rel) if rel else target
+        try:
+            entries = list(os.scandir(d))
+            dir_ino = os.stat(d).st_ino
+        except OSError:
+            continue
+        if fid != ROOT and not dry and folders[fid].get("inode") != dir_ino:
+            m.set_folder_inode(fid, dir_ino)
+        rows = {r["name"]: r for r in m.files_in(fid)}
+        known_dirs = children.get(fid, {})
+        seen = set()
+        for e in entries:
+            if excluded(e.name) or e.is_symlink():
+                continue
+            if e.is_dir():
+                if e.name in known_dirs:
+                    continue
+                if e.inode() in missing_dirs:
+                    ch.moved_dirs.append((missing_dirs.pop(e.inode()), fid, e.name, e.inode()))
+                    continue
+                nd = _NewDir(fid, e.name, e.path, e.inode())
+                walk_new(nd)
+                ch.new_dirs.append(nd)
+                continue
+            if not e.is_file():
+                continue
+            seen.add(e.name)
+            st = e.stat()
+            row = rows.get(e.name)
+            changed = row is None or row.get("local_size") != st.st_size or \
+                abs((row.get("local_mtime") or 0) - st.st_mtime) >= 2
+            if not changed:
+                continue  # also files this run just downloaded (fresh mtime)
+            if now - st.st_mtime < SETTLE_SECONDS:
+                ch.unsettled += 1
+                continue
+            if skip.get(os.path.relpath(e.path, target)) == _stamp(st):
+                continue
+            if row is None:
+                new_files_all.append((fid, e.name, e.path, st))
+            else:
+                ch.modified.append((row, e.path, st))
+        for name, row in rows.items():
+            if name not in seen and row.get("local_inode"):
+                missing_rows[row["local_inode"]] = row
+
+    # A "new" file with the inode and size of a vanished one was moved here
+    for fid, name, path, st in new_files_all:
+        row = missing_rows.get(st.st_ino)
+        if row and row.get("local_size") == st.st_size:
+            ch.moved_files.append((row, fid, name, path, st))
+            del missing_rows[st.st_ino]
+        else:
+            ch.new_files.append((fid, name, path, st))
+    return ch
+
+
+class LocalSync:
+    def __init__(self, sync):
+        self.s = sync           # the running _DriveSync
+        self.m = sync.m
+        self.drive = sync.drive
+        self.target = sync.target
+        self.p = sync.progress
+        self.refresh = {}       # parent fid -> {name: local path} to re-read after writes
+        self.skip = json.loads(self.m.get("local_skip", "{}") or "{}")
+
+    def run(self):
+        from drive_engine import Selection
+        sel = Selection(self.s.settings, self.m.all_folders())
+        ch = scan(self.m, sel, self.target)
+        self.m.commit()
+        if ch.moved_dirs or ch.moved_files:
+            for fid, parent, name, inode in ch.moved_dirs:
+                self._move_folder(fid, parent, name, inode)
+            for row, parent, name, path, _st in ch.moved_files:
+                self._move_file(row, parent, name, path)
+            self.m.commit()
+            # Paths below moved folders changed: look again before uploading
+            ch = scan(self.m, Selection(self.s.settings, self.m.all_folders()), self.target)
+        todo = len(ch.new_files) + len(ch.modified) + sum(self._count(nd) for nd in ch.new_dirs)
+        if todo:
+            self.p.phase = "upload"
+            self.p.upload_total = todo
+            self.p.save()
+        for nd in ch.new_dirs:
+            if self.s.stopped():
+                break
+            self._new_dir(nd)
+        for fid, name, path, st in ch.new_files:
+            if self.s.stopped():
+                break
+            self._upload(fid, name, path, st)
+        for row, path, st in ch.modified:
+            if self.s.stopped():
+                break
+            self._upload(row["parent"], row["name"], path, st, doc_id=row["docwsid"])
+        self._refresh_rows()
+        self.m.set("local_skip", json.dumps(self.skip) if self.skip else None)
+        if ch.unsettled:
+            LOGGER.info("iCloud Drive: %d file(s) still being written, uploaded next time", ch.unsettled)
+
+    @staticmethod
+    def _count(nd):
+        return len(nd.files) + sum(LocalSync._count(d) for d in nd.dirs)
+
+    # --- helpers ---
+
+    def _folder_docwsid(self, fid):
+        if fid == ROOT:
+            if not getattr(self, "_root_doc", None):
+                self._root_doc = self._listing(ROOT).get("docwsid") or "root"
+            return self._root_doc
+        return self.m.all_folders()[fid]["docwsid"]
+
+    def _listing(self, fid):
+        return self.drive.folders([fid]).get(fid) or {"items": []}
+
+    def _remote(self, parent, key, value):
+        for it in self._listing(parent)["items"]:
+            if it.get(key) == value:
+                return it
+        return None
+
+    def _names(self, parent):
+        return {full_name(it) for it in self._listing(parent)["items"]}
+
+    def _skip(self, path, st, why):
+        LOGGER.warning("Not uploaded: %s (%s)", os.path.relpath(path, self.target), why)
+        self.skip[os.path.relpath(path, self.target)] = _stamp(st)
+
+    # --- moves ---
+
+    def _move_folder(self, fid, parent, name, inode):
+        info = self.m.all_folders()[fid]
+        try:
+            item = self._remote(info["parent"], "drivewsid", fid)
+            if not item:
+                raise DriveError("not found in iCloud")
+            if parent != info["parent"]:
+                if name in self._names(parent):
+                    raise DriveError("a folder named %r already exists there" % name)
+                self.drive.move(item, parent)
+                item = self._remote(parent, "drivewsid", fid)
+            if name != full_name(item):
+                self.drive.rename(item, name)
+            self.m.put_folder(fid, info["docwsid"], parent, name)
+            self.m.set_folder_inode(fid, inode)
+            self.p.moved += 1
+            LOGGER.info("Folder moved in iCloud: %s -> %s", info["name"], name)
+        except Exception as e:
+            LOGGER.error("Could not move folder %s in iCloud: %s", info["name"], e)
+            self.p.failed += 1
+
+    def _move_file(self, row, parent, name, path):
+        try:
+            item = self._remote(row["parent"], "docwsid", row["docwsid"])
+            if not item:
+                raise DriveError("not found in iCloud")
+            if parent != row["parent"]:
+                if name in self._names(parent):
+                    raise DriveError("a file named %r already exists there" % name)
+                self.drive.move(item, parent)
+                item = self._remote(parent, "docwsid", row["docwsid"])
+            if name != full_name(item):
+                self.drive.rename(item, name)
+            self.m.move_file(row["docwsid"], parent, name, row["etag"])
+            self.refresh.setdefault(parent, {})[name] = path
+            self.p.moved += 1
+            LOGGER.info("Moved in iCloud: %s -> %s", row["name"], os.path.relpath(path, self.target))
+        except Exception as e:
+            LOGGER.error("Could not move %s in iCloud: %s", row["name"], e)
+            self.p.failed += 1
+
+    # --- uploads ---
+
+    def _new_dir(self, nd, parent_fid=None):
+        parent_fid = parent_fid or nd.parent
+        try:
+            if nd.name in self._names(parent_fid):
+                # A folder of that name exists in iCloud but not in the
+                # manifest: one that was deselected (local copy kept)
+                LOGGER.info("Not uploaded: %s/ exists in iCloud and is not selected",
+                            os.path.relpath(nd.path, self.target))
+                return
+            entry = self.drive.create_folder(parent_fid, nd.name)
+        except Exception as e:
+            LOGGER.error("Could not create folder %s in iCloud: %s", nd.name, e)
+            self.p.failed += 1
+            return
+        fid = entry["drivewsid"]
+        self.m.put_folder(fid, entry.get("docwsid"), parent_fid, nd.name)
+        self.m.set_folder_inode(fid, nd.inode)
+        self.m.commit()
+        LOGGER.info("Folder created in iCloud: %s/", os.path.relpath(nd.path, self.target))
+        for name, path, st in nd.files:
+            if self.s.stopped():
+                return
+            self._upload(fid, name, path, st)
+        for sub in nd.dirs:
+            if self.s.stopped():
+                return
+            self._new_dir(sub, fid)
+
+    def _upload(self, fid, name, path, st, doc_id=None):
+        rel = os.path.relpath(path, self.target)
+        self.p.current = rel
+        self.p.save_throttled()
+        try:
+            self.drive.upload(path, self._folder_docwsid(fid), name, doc_id=doc_id, allow_conflict=False)
+        except DriveError as e:
+            if "UNIQUE" in str(e) or "CONFLICT" in str(e).upper():
+                # Same name in iCloud already: the next iCloud -> NAS pass
+                # brings it down (adopted or kept as conflict copy)
+                self._skip(path, st, "a file of that name exists in iCloud")
+            else:
+                LOGGER.error("Upload failed: %s: %s", rel, e)
+                self.p.failed += 1
+            return
+        except Exception as e:
+            LOGGER.error("Upload failed: %s: %s", rel, e)
+            self.p.failed += 1
+            return
+        self.skip.pop(rel, None)
+        self.p.uploaded += 1
+        self.refresh.setdefault(fid, {})[name] = path
+        LOGGER.info("%s in iCloud: %s", "Replaced" if doc_id else "Uploaded", rel)
+
+    def _refresh_rows(self):
+        """Store what iCloud holds now (ids, etag) for everything written,
+        so the next feed run sees our own changes as already in sync."""
+        from drive_engine import _iso_ts
+        if not self.refresh:
+            return
+        listed = self.drive.folders(list(self.refresh))
+        for fid, names in self.refresh.items():
+            items = {full_name(it): it for it in (listed.get(fid) or {}).get("items", [])
+                     if it.get("type") == "FILE"}
+            for name, path in names.items():
+                it = items.get(name)
+                if not it:
+                    continue
+                it["_mtime"] = _iso_ts(it.get("dateModified"))
+                try:
+                    self.m.put_file(it, fid, name, os.stat(path))
+                except OSError:
+                    pass
+        self.m.commit()

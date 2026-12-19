@@ -58,6 +58,12 @@ class DriveManifest:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(_CREATE_SQL)
+        # Added in stage 2: the local folder inode tells a renamed/moved
+        # folder on the NAS from a new one
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(folders)")}
+        if "local_inode" not in cols:
+            self.conn.execute("ALTER TABLE folders ADD COLUMN local_inode INTEGER")
+            self.conn.commit()
 
     def close(self):
         self.conn.close()
@@ -81,13 +87,21 @@ class DriveManifest:
     # --- folders ---
 
     def all_folders(self):
-        """{drivewsid: {"parent", "name", "docwsid"}}"""
-        return {r["drivewsid"]: {"parent": r["parent"], "name": r["name"], "docwsid": r["docwsid"]}
+        """{drivewsid: {"parent", "name", "docwsid", "inode"}}"""
+        return {r["drivewsid"]: {"parent": r["parent"], "name": r["name"], "docwsid": r["docwsid"],
+                                 "inode": r["local_inode"]}
                 for r in self.conn.execute("SELECT * FROM folders")}
 
+    def set_folder_inode(self, drivewsid, inode):
+        self.conn.execute("UPDATE folders SET local_inode = ? WHERE drivewsid = ?", (inode, drivewsid))
+
     def put_folder(self, drivewsid, docwsid, parent, name):
-        self.conn.execute("INSERT OR REPLACE INTO folders (drivewsid, docwsid, parent, name) "
-                          "VALUES (?, ?, ?, ?)", (drivewsid, docwsid, parent, name))
+        # Not INSERT OR REPLACE: that would drop the stored local inode
+        cur = self.conn.execute("UPDATE folders SET docwsid = ?, parent = ?, name = ? WHERE drivewsid = ?",
+                                (docwsid, parent, name, drivewsid))
+        if not cur.rowcount:
+            self.conn.execute("INSERT INTO folders (drivewsid, docwsid, parent, name) VALUES (?, ?, ?, ?)",
+                              (drivewsid, docwsid, parent, name))
 
     def delete_folder(self, drivewsid):
         self.conn.execute("DELETE FROM folders WHERE drivewsid = ?", (drivewsid,))

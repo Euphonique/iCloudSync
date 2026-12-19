@@ -228,3 +228,110 @@ class DriveClient:
                 LOGGER.info("Download of %s interrupted (%s), resuming", full_name(item), e)
                 time.sleep(2 + attempt * 3)
         raise DriveError("Download of %s failed" % full_name(item))
+
+    # --- write (stage 2: NAS -> iCloud) ---
+
+    def _write(self, url, body):
+        """POST a drivews/docws write; any per-item error status raises."""
+        res = self._post(url, body)
+        statuses = [res.get("status")] if isinstance(res, dict) else []
+        if isinstance(res, dict):
+            statuses += [r.get("status") for r in res.get("results") or []]
+        for st in statuses:
+            if st and st.get("status_code", 0) != 0:
+                raise DriveError("%s: %s" % (st.get("error_message") or "error", json.dumps(res)[:300]))
+        return res
+
+    def create_folder(self, parent_drivewsid, name):
+        """Create a folder; returns its drivews entry (drivewsid, docwsid, …)."""
+        import uuid
+        res = self._post(self._drivews + "/createFolders", {
+            "destinationDrivewsId": parent_drivewsid,
+            "folders": [{"clientId": "FOLDER::UNKNOWN_ZONE::TempId-" + str(uuid.uuid4()), "name": name}]})
+        folders = res.get("folders") if isinstance(res, dict) else None
+        if not folders or not folders[0].get("drivewsid"):
+            raise DriveError("Folder %s could not be created: %s" % (name, json.dumps(res)[:300]))
+        return folders[0]
+
+    def rename(self, item, new_name):
+        """Rename a file or folder (item needs drivewsid + current etag)."""
+        body = {"drivewsid": item["drivewsid"], "etag": item["etag"]}
+        if item.get("type") == "FILE":
+            base, dot, ext = new_name.rpartition(".")
+            body.update(name=base if dot else new_name, extension=ext if dot else "")
+        else:
+            body["name"] = new_name
+        return self._post(self._drivews + "/renameItems", {"items": [body]})
+
+    def move(self, item, dest_drivewsid):
+        return self._post(self._drivews + "/moveItems", {"destinationDrivewsId": dest_drivewsid, "items": [
+            {"drivewsid": item["drivewsid"], "etag": item["etag"], "clientId": item["drivewsid"]}]})
+
+    def upload(self, path, folder_docwsid, name, doc_id=None, allow_conflict=False):
+        """Upload a local file into a folder.
+
+        doc_id = an existing file's docwsid replaces that file (same file and
+        id in iCloud, probed); without it a new file is created, and
+        allow_conflict=False makes a name clash fail instead of creating
+        "name 2". The body is streamed, so file size does not matter.
+        """
+        import mimetypes
+        size = os.path.getsize(path)
+        ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        r = self._post("%s/ws/%s/upload/web" % (self._docws, ZONE),
+                       {"filename": name, "type": "FILE", "content_type": ctype, "size": size})
+        new_id, url = r[0]["document_id"], r[0]["url"]
+        body = _MultipartFile(path, name, ctype)
+        try:
+            up = self._session.post(url, data=body, headers={"Content-Type": body.content_type},
+                                    timeout=(15, 600))
+        finally:
+            body.close()
+        if up.status_code >= 400:
+            raise DriveError("Upload of %s failed: HTTP %d %s" % (name, up.status_code, up.text[:200]))
+        sf = up.json()["singleFile"]
+        mtime = int(os.path.getmtime(path) * 1000)
+        return self._write("%s/ws/%s/update/documents" % (self._docws, ZONE), {
+            "data": {"signature": sf["fileChecksum"], "wrapping_key": sf["wrappingKey"],
+                     "reference_signature": sf["referenceChecksum"], "size": sf["size"],
+                     "receipt": sf["receipt"]},
+            "command": "add_file", "create_short_guid": True,
+            "document_id": doc_id or new_id,
+            "path": {"starting_document_id": folder_docwsid, "path": name},
+            "allow_conflict": allow_conflict,
+            "file_flags": {"is_writable": True, "is_executable": False, "is_hidden": False},
+            "mtime": mtime, "btime": mtime})
+
+
+class _MultipartFile:
+    """multipart/form-data body that reads the file while it is sent.
+
+    requests streams any body with __iter__ and takes Content-Length from
+    __len__; its own files= would build the whole body in memory first.
+    """
+
+    def __init__(self, path, name, ctype):
+        import uuid
+        boundary = uuid.uuid4().hex
+        safe = name.replace('"', "%22").replace("\r", "").replace("\n", "")
+        self._head = ('--%s\r\nContent-Disposition: form-data; name="%s"; filename="%s"\r\n'
+                      'Content-Type: %s\r\n\r\n' % (boundary, safe, safe, ctype)).encode("utf-8")
+        self._tail = ("\r\n--%s--\r\n" % boundary).encode()
+        self._size = os.path.getsize(path)
+        self._file = open(path, "rb")
+        self.content_type = "multipart/form-data; boundary=%s" % boundary
+
+    def __len__(self):
+        return len(self._head) + self._size + len(self._tail)
+
+    def __iter__(self):
+        yield self._head
+        while True:
+            chunk = self._file.read(_CHUNK)
+            if not chunk:
+                break
+            yield chunk
+        yield self._tail
+
+    def close(self):
+        self._file.close()

@@ -49,16 +49,18 @@ _FOLDER_TYPES = ("FOLDER", "APP_LIBRARY")
 class DriveProgress:
     FIELDS = ("status", "phase", "current", "folders_scanned", "files_total", "files_done",
               "bytes_total", "bytes_done", "failed", "moved", "deleted", "conflicts",
-              "pending_deletes", "full_scan", "started_at", "finished_at", "error", "warnings")
+              "pending_deletes", "full_scan", "started_at", "finished_at", "error", "warnings",
+              "uploaded", "upload_total")
 
     def __init__(self, account_id):
         self.account_id = account_id
         self.status = "idle"  # idle, starting, syncing, complete, stopped, error, skipped
-        self.phase = ""       # scan, apply, download
+        self.phase = ""       # scan, apply, download, upload
         self.current = ""
         self.folders_scanned = self.files_total = self.files_done = 0
         self.bytes_total = self.bytes_done = 0
         self.failed = self.moved = self.deleted = self.conflicts = self.pending_deletes = 0
+        self.uploaded = self.upload_total = 0
         self.full_scan = False
         self.started_at = self.finished_at = 0
         self.error = ""
@@ -329,7 +331,9 @@ def _run_locked(account_id, full):
 
 
 def poll(account_id):
-    """True if a Drive run is due: changes in the feed, or a full scan."""
+    """True if a Drive run is due: changes in the feed, changes on the NAS
+    (two-way mode), or a full scan."""
+    settings = config_manager.get_drive_settings(account_id)
     manifest = DriveManifest(account_id)
     try:
         token = manifest.get("sync_token")
@@ -339,6 +343,8 @@ def poll(account_id):
         # Failed downloads are retried hourly, not on every poll
         if manifest.get("retry_folders") and \
                 time.time() - DriveProgress.load(account_id).finished_at >= 3600:
+            return True
+        if settings.get("mode") == "two_way" and _local_changes(account_id, settings, manifest):
             return True
     finally:
         manifest.close()
@@ -350,6 +356,20 @@ def poll(account_id):
         return DriveClient(client.api).has_changes(token)
     except TokenExpired:
         return True
+
+
+def _local_changes(account_id, settings, manifest):
+    """Settled new/changed/moved files in the synced folders on the NAS."""
+    import sync_engine
+    from drive_local import scan
+    target = sync_engine._resolve_target_dir(settings["target_dir"], account_id)
+    if not target or target.startswith("__") or not os.path.isdir(target):
+        return False
+    try:
+        return scan(manifest, Selection(settings, manifest.all_folders()), target, dry=True).any()
+    except Exception:
+        LOGGER.exception("Local change check failed for %s", account_id)
+        return False
 
 
 SYNC, TRANSIT, SKIP = "sync", "transit", "skip"
@@ -438,9 +458,12 @@ class _DriveSync:
             new_token = self.drive.sync_token()
         p.full_scan = full
 
+        two_way = self.settings.get("mode") == "two_way"
         if not full and not records and not m.get("retry_folders"):
-            LOGGER.info("iCloud Drive: no changes")
+            LOGGER.info("iCloud Drive: no changes in iCloud")
             m.set("sync_token", new_token)
+            if two_way:
+                self._local()
             return self._finish()
 
         LOGGER.info("iCloud Drive: %s", "full scan" if full else "%d change record(s)" % len(records))
@@ -456,6 +479,12 @@ class _DriveSync:
         self._apply(listed, full)
         if self.stopped():
             return self._finish()
+        # NAS -> iCloud after iCloud -> NAS: edits made on both sides are
+        # conflict copies by now, so nothing in iCloud gets overwritten
+        if two_way:
+            self._local()
+            if self.stopped():
+                return self._finish()
 
         m.set("sync_token", new_token)
         m.set("needs_full", 1 if self.list_failed else None)
@@ -463,6 +492,14 @@ class _DriveSync:
         if full and not self.list_failed:
             m.set("last_full", int(time.time()))
         return self._finish()
+
+    def _local(self):
+        from drive_local import LocalSync
+        try:
+            LocalSync(self).run()
+        except Exception:
+            LOGGER.exception("iCloud Drive: NAS -> iCloud part failed")
+            self.progress.failed += 1
 
     def _finish(self):
         p = self.progress
@@ -476,8 +513,8 @@ class _DriveSync:
         p.save()
         # Survives the reset of the progress file when the next run starts
         self.m.set("last_run", p.finished_at)
-        LOGGER.info("iCloud Drive %s: %d downloaded, %d moved, %d deleted, %d conflict(s), %d failed%s",
-                    p.status, p.files_done, p.moved, p.deleted, p.conflicts, p.failed,
+        LOGGER.info("iCloud Drive %s: %d downloaded, %d uploaded, %d moved, %d deleted, %d conflict(s), %d failed%s",
+                    p.status, p.files_done, p.uploaded, p.moved, p.deleted, p.conflicts, p.failed,
                     ", %d deletion(s) held back" % p.pending_deletes if p.pending_deletes else "")
         return p
 
