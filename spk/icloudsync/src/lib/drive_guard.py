@@ -66,9 +66,35 @@ def suspicious(path, name=None):
         if os.path.getsize(path) < 16:
             return None  # empty or tiny: nothing to judge
         with open(path, "rb") as f:
-            head = f.read(16)
+            head = f.read(1024)
     except OSError:
         return None
+    return None if _matches(ext, head) else "content does not match .%s" % ext
+
+
+# First atoms of QuickTime/MP4 files: "ftyp" in modern ones, older
+# QuickTime files start with any of the others
+_ATOMS = {b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip", b"pnot", b"uuid"}
+
+
+def _texty(head):
+    """Readable text (HTML, XML, CSV …) — encrypted data never is."""
+    sample = head[:64]
+    return bool(sample) and all(b >= 32 or b in (9, 10, 13) for b in sample.replace(b"\xef\xbb\xbf", b""))
+
+
+def _matches(ext, head):
+    """Does the start of the file fit its type? Lenient where programs
+    legitimately save other formats under an extension (Word writes RTF or
+    HTML as .doc, Excel CSV/XML as .xls)."""
     if ext in _FTYP:
-        return None if head[4:8] == b"ftyp" else "content does not match .%s" % ext
-    return None if head.startswith(_MAGIC[ext]) else "content does not match .%s" % ext
+        return head[4:8] in _ATOMS
+    if ext in ("doc", "xls", "ppt", "msg"):
+        return head.startswith(_OLE + _ZIP + (b"{\\rtf",)) or _texty(head)
+    if ext == "pdf":
+        return b"%PDF" in head  # a few bytes may come before it
+    if ext == "mp3":
+        return head.startswith(b"ID3") or (head[0] == 0xFF and head[1] & 0xE0 == 0xE0)
+    if ext == "flac":
+        return head.startswith((b"fLaC", b"ID3"))
+    return head.startswith(_MAGIC[ext])
