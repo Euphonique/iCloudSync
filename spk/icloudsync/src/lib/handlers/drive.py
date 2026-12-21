@@ -60,6 +60,26 @@ def handle(params):
         return _trash(account_id, account, params)
     if action == "local_path":
         return _local_path(account_id, params.getvalue("id", "").strip())
+    if action == "reset_defaults":
+        # Sync options only: the target folder and the selection stay
+        defaults = config_manager.drive_defaults()
+        settings = config_manager.get_drive_settings(account_id)
+        for k in ("mode", "local_delete", "remote_delete", "poll_minutes", "parallel"):
+            settings[k] = defaults[k]
+        config_manager.save_drive_settings(account_id, settings)
+        return _get(account_id)
+    if action == "reset_db":
+        # Next run compares everything again; copies already on the NAS that
+        # match iCloud are adopted, not downloaded again
+        with drive_engine.paused(account_id) as ok:
+            if not ok:
+                return _err(304, "The running Drive sync did not stop in time — please try again")
+            m = DriveManifest(account_id)
+            try:
+                m.clear()
+            finally:
+                m.close()
+        return _get(account_id)
     if action == "confirm_space":
         m = DriveManifest(account_id)
         try:
@@ -140,6 +160,8 @@ def _set(account_id, params):
         settings["remote_delete"] = data["remote_delete"]
     if "root" in data:
         settings["root"] = bool(data["root"])
+    if data.get("parallel") in (1, 2, 4, 6, 8):
+        settings["parallel"] = data["parallel"]
     if isinstance(data.get("marks"), dict):
         settings["marks"] = _clean_marks(data["marks"])
     if isinstance(data.get("files"), dict):

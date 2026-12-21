@@ -500,6 +500,18 @@ DRIVE_MODES = ("download", "two_way")
 DRIVE_LOCAL_DELETE = ("off", "trash")
 
 
+def drive_defaults():
+    return {"enabled": False, "target_dir": "",
+            # download: iCloud -> NAS; two_way: NAS changes go to iCloud too
+            "mode": "download", "local_delete": "off",
+            "root": True, "marks": {}, "files": {},
+            # deleted in iCloud -> local recycle bin, or keep local copy
+            "remote_delete": "trash",
+            "poll_minutes": 5,
+            # files downloaded at the same time (1, 2, 4, 6, 8)
+            "parallel": 4}
+
+
 def get_drive_settings(account_id):
     """iCloud Drive settings of an account (drive.json).
 
@@ -512,13 +524,7 @@ def get_drive_settings(account_id):
     {"on": bool, "parent": drivewsid, "ancestors": [...]}; a file mark
     beats its folder's state.
     """
-    settings = {"enabled": False, "target_dir": "",
-                # download: iCloud -> NAS; two_way: NAS changes go to iCloud too
-                "mode": "download", "local_delete": "off",
-                "root": True, "marks": {}, "files": {},
-                # deleted in iCloud -> local recycle bin, or keep local copy
-                "remote_delete": "trash",
-                "poll_minutes": 5}
+    settings = drive_defaults()
     saved = {}
     try:
         with open(os.path.join(get_account_dir(account_id), "drive.json"), "r") as f:

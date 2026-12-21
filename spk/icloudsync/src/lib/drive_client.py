@@ -17,6 +17,10 @@ LOGGER = logging.getLogger("drive_client")
 ROOT = "FOLDER::com.apple.CloudDocs::root"
 ZONE = "com.apple.CloudDocs"
 _LIST_BATCH = 20
+# Download URLs per request (download/batch)
+_URL_BATCH = 100
+# Seconds to wait before asking again when Apple throttles (HTTP 503)
+_THROTTLE_WAITS = (5, 15, 30)
 # CloudKit codes that mean "try again later", not "your token is bad"
 _TRANSIENT_CODES = ("THROTTLED", "TRY_AGAIN_LATER", "SERVICE_UNAVAILABLE", "INTERNAL_ERROR",
                     "RETRY_LATER", "503", "500")
@@ -170,9 +174,22 @@ class DriveClient:
 
     # --- download ---
 
+    def _docws_call(self, fn):
+        """Apple answers 503 when asked too often (seen with 4 parallel
+        downloads): wait a little and ask again instead of failing the file."""
+        from pyicloud_ipd.exceptions import PyiCloudServiceUnavailableException
+        for wait in _THROTTLE_WAITS:
+            try:
+                return fn()
+            except PyiCloudServiceUnavailableException:
+                LOGGER.info("iCloud is throttling requests, waiting %d s", wait)
+                time.sleep(wait)
+        return fn()
+
     def download_url(self, item):
-        r = self._session.get("%s/ws/%s/download/by_id" % (self._docws, item.get("zone") or ZONE),
-                              params=dict(self._params, document_id=item["docwsid"]), timeout=(15, 60))
+        r = self._docws_call(lambda: self._session.get(
+            "%s/ws/%s/download/by_id" % (self._docws, item.get("zone") or ZONE),
+            params=dict(self._params, document_id=item["docwsid"]), timeout=(15, 60)))
         data = r.json()
         # iWork documents come as package (a ZIP whose size differs from
         # the listed one)
@@ -181,13 +198,31 @@ class DriveClient:
             raise DriveError("No download URL for %s" % full_name(item))
         return tok["url"], "package_token" in data and "data_token" not in data
 
-    def download(self, item, part_path, should_stop=None, on_bytes=None):
+    def download_urls(self, items):
+        """{docwsid: (url, package)} for many files in one request (probed:
+        100 files in ~2 s, against ~0.5 s per file one by one). Files
+        without a URL are left out; download() then asks for them alone."""
+        out = {}
+        for i in range(0, len(items), _URL_BATCH):
+            chunk = items[i:i + _URL_BATCH]
+            r = self._docws_call(lambda: self._session.post(
+                "%s/ws/%s/download/batch" % (self._docws, ZONE), params=self._params,
+                data=json.dumps([{"document_id": it["docwsid"]} for it in chunk]), timeout=(15, 120)))
+            for res in r.json() or []:
+                tok = res.get("data_token") or res.get("package_token")
+                if res.get("document_id") and tok and tok.get("url"):
+                    out[res["document_id"]] = (tok["url"], "package_token" in res and "data_token" not in res)
+        return out
+
+    def download(self, item, part_path, should_stop=None, on_bytes=None, url=None):
         """Download item into part_path, resuming an existing part.
 
         Returns True if it is a package (size not checkable). Raises
         DownloadStopped when should_stop() becomes true mid-stream.
+        url: (url, package) from download_urls(); an expired one is
+        replaced like any other.
         """
-        url, package = self.download_url(item)
+        url, package = url or self.download_url(item)
         expected = None if package else item.get("size")
         for attempt in range(4):
             have = os.path.getsize(part_path) if os.path.exists(part_path) else 0

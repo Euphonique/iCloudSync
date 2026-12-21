@@ -436,6 +436,10 @@ Ext.define("SYNO.SDS.iCloudSync.MainWindow", {
                 ".ics-acct-icon { width: 32px; height: 32px; flex-shrink: 0; background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23057feb'%3E%3Cpath d='M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z'/%3E%3C/svg%3E\"); background-size: 28px; background-repeat: no-repeat; background-position: center; }" +
                 // Status badges (green dot = ok, red = error, orange = warning)
                 ".ics-acct-badge { width: 18px; height: 18px; border-radius: 50%; flex-shrink: 0; }" +
+                // Service badges: the account's, smaller; syncing turns like the status icon
+                ".ics-svc-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }" +
+                ".ics-nav-item .ics-acct-badge { width: 14px; height: 14px; background-size: 11px !important; }" +
+                ".ics-acct-badge-syncing { background: #057feb; background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'%3E%3Cpath d='M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z'/%3E%3C/svg%3E\"); background-size: 11px; background-repeat: no-repeat; background-position: center; animation: ics-spin 1.5s linear infinite; }" +
                 ".ics-acct-badge-ok { background: #4caf50; background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='white'%3E%3Cpath d='M7 12.17L3.83 9l-1.06 1.06L7 14.24l8.24-8.24-1.06-1.06L7 12.17z'/%3E%3C/svg%3E\"); background-size: 14px; background-repeat: no-repeat; background-position: center; }" +
                 ".ics-acct-badge-err { background: #e04040; background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='white'%3E%3Cpath d='M9 3.5a1 1 0 011 1v5a1 1 0 01-2 0v-5a1 1 0 011-1zm0 9a1 1 0 110 2 1 1 0 010-2z'/%3E%3C/svg%3E\"); background-size: 14px; background-repeat: no-repeat; background-position: center; }" +
                 ".ics-acct-badge-warn { background: #f0a030; background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='white'%3E%3Cpath d='M9 3.5a1 1 0 011 1v5a1 1 0 01-2 0v-5a1 1 0 011-1zm0 9a1 1 0 110 2 1 1 0 010-2z'/%3E%3C/svg%3E\"); background-size: 14px; background-repeat: no-repeat; background-position: center; }" +
@@ -606,7 +610,8 @@ Ext.define("SYNO.SDS.iCloudSync.AccountList", {
         this.accounts = [];
         this.current = null;  // {kind, accountId}
 
-        var fields = ["key", "kind", "account_id", "label", "status"];
+        var fields = ["key", "kind", "account_id", "label", "status", "svc"];
+        this._svc = {};  // account id -> {photos: {state, pct}, drive: …} (status poll)
         this.navStore = new Ext.data.JsonStore({ fields: fields, data: [] });
         // Global pages, pinned to the bottom edge of the window
         this.globalStore = new Ext.data.JsonStore({ fields: fields, data: [
@@ -629,7 +634,11 @@ Ext.define("SYNO.SDS.iCloudSync.AccountList", {
                 '<tpl if="status == \'pending_2fa\'"><div class="ics-acct-badge ics-acct-badge-warn"></div></tpl>',
                 '</div></tpl>',
                 '<tpl if="kind == \'photos\' || kind == \'drive\'">',
-                '<div class="ics-nav-row ics-nav-item ics-nav-sub x-view-item"><span class="ics-nav-ico ics-nav-ico-{kind}"></span>{label:htmlEncode}</div>',
+                '<div class="ics-nav-row ics-nav-item ics-nav-sub x-view-item"><span class="ics-nav-ico ics-nav-ico-{kind}"></span>',
+                '<span class="ics-svc-label">{label:htmlEncode}</span>',
+                '<tpl if="svc == \'syncing\' || svc == \'ok\' || svc == \'warn\'"><div class="ics-acct-badge ics-acct-badge-{svc}"></div></tpl>',
+                '<tpl if="svc == \'error\'"><div class="ics-acct-badge ics-acct-badge-err"></div></tpl>',
+                '</div>',
                 '</tpl>',
                 '<tpl if="kind == \'empty\'"><div class="ics-nav-row" style="padding: 20px; text-align: center; color: #999;">{label}</div></tpl>',
                 '<tpl if="kind == \'notify\' || kind == \'log\' || kind == \'about\'">',
@@ -685,6 +694,7 @@ Ext.define("SYNO.SDS.iCloudSync.AccountList", {
         delete cfg.appWin;
         this.appWin = config.appWin;
         this.callParent([cfg]);
+        this.on("destroy", function () { if (self._pollTimer) clearTimeout(self._pollTimer); });
     },
 
     _account: function (id) {
@@ -699,13 +709,40 @@ Ext.define("SYNO.SDS.iCloudSync.AccountList", {
         if (!this.accounts.length) {
             rows.push({ key: "empty", kind: "empty", label: T("account:empty_list") });
         }
+        var svc = this._svc;
         this.accounts.forEach(function (a) {
-            var sv = a.services || { photos: true, drive: false };
+            var sv = a.services || { photos: true, drive: false }, live = svc[a.id] || {};
+            var state = function (k) { return (live[k] || {}).state || ""; };
             rows.push({ key: "account:" + a.id, kind: "account", account_id: a.id, label: a.apple_id, status: a.status });
-            if (sv.photos) rows.push({ key: "photos:" + a.id, kind: "photos", account_id: a.id, label: T("nav:photos") });
-            if (sv.drive) rows.push({ key: "drive:" + a.id, kind: "drive", account_id: a.id, label: T("nav:drive") });
+            if (sv.photos) rows.push({ key: "photos:" + a.id, kind: "photos", account_id: a.id, label: T("nav:photos"), svc: state("photos") });
+            if (sv.drive) rows.push({ key: "drive:" + a.id, kind: "drive", account_id: a.id, label: T("nav:drive"), svc: state("drive") });
         });
         return rows;
+    },
+
+    // Service states for the badges and the account page: every few
+    // seconds while something syncs, otherwise every 15 s
+    pollServices: function () {
+        var self = this;
+        if (this._pollTimer) clearTimeout(this._pollTimer);
+        this.appWin.apiRequest("status", { action: "get" }, function (success, data) {
+            var busy = false;
+            if (success && data && data.services) {
+                var before = Ext.encode(self._svc);
+                self._svc = data.services;
+                Ext.iterate(self._svc, function (id, v) {
+                    Ext.iterate(v, function (k, s) { if (s.state === "syncing") busy = true; });
+                });
+                if (Ext.encode(self._svc) !== before) {
+                    self.navStore.loadData(self._rows());
+                    self._markSelected();
+                    var tab = self.appWin.detailPanel && self.appWin.detailPanel.accountTab;
+                    if (tab && tab.isVisible() && tab.accountData) tab.refresh();
+                }
+            }
+            if (self.isDestroyed) return;
+            self._pollTimer = setTimeout(function () { self.pollServices(); }, busy ? 3000 : 15000);
+        });
     },
 
     // Highlight the current entry in whichever of the two lists holds it
@@ -776,6 +813,10 @@ Ext.define("SYNO.SDS.iCloudSync.AccountList", {
             if (!success || !data || !data.accounts) return;
             self.accounts = data.accounts;
             self.navStore.loadData(self._rows());
+            if (!self._polling) {
+                self._polling = true;
+                self.pollServices();
+            }
             var cur = self.current || {};
             var isAccountView = cur.kind === "account" || cur.kind === "photos" || cur.kind === "drive";
             var acc = self._account(selectAccountId || cur.accountId) || self.accounts[0] || null;
@@ -5107,7 +5148,23 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
                     help("drive:help_remote_delete")
                 ]}
             ] : [
-                { xtype: "syno_fieldset", title: T("drive:section_sync"), defaults: { anchor: "100%" }, items: [
+                // Same sections, labels and order as the photo settings
+                { xtype: "syno_fieldset", title: T("settings:section_general"), defaults: { anchor: "100%" }, items: [
+                    { xtype: "syno_combobox", fieldLabel: T("settings:label_sync_interval"), name: "drive_poll",
+                      store: new Ext.data.ArrayStore({ fields: ["val", "label"], data: [
+                          [1, T("drive:poll_minute")], [5, T("drive:poll_minutes", [5])],
+                          [15, T("drive:poll_minutes", [15])], [30, T("drive:poll_minutes", [30])],
+                          [60, T("drive:poll_hour")]
+                      ]}),
+                      displayField: "label", valueField: "val",
+                      mode: "local", triggerAction: "all", editable: false, value: 5 },
+                    { xtype: "syno_combobox", fieldLabel: T("settings:label_parallel_downloads"), name: "drive_parallel",
+                      store: new Ext.data.ArrayStore({ fields: ["val", "label"], data: [
+                          [1, T("settings:parallel_1")], [2, "2"], [4, T("settings:parallel_4")],
+                          [6, "6"], [8, T("settings:parallel_8")]
+                      ]}),
+                      displayField: "label", valueField: "val",
+                      mode: "local", triggerAction: "all", editable: false, value: 4 },
                     { xtype: "syno_combobox", fieldLabel: T("drive:label_mode"), name: "drive_mode",
                       store: new Ext.data.ArrayStore({ fields: ["val", "label"], data: [
                           ["download", T("drive:mode_download")],
@@ -5116,21 +5173,19 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
                       displayField: "label", valueField: "val",
                       mode: "local", triggerAction: "all", editable: false, value: "download",
                       listeners: { select: function (c, rec) { self._modeUi(rec.get("val")); } } },
-                    help("drive:help_mode"),
                     // Stage 3: off unless switched on here, only in two-way mode
                     { xtype: "syno_checkbox", fieldLabel: " ", labelSeparator: "", name: "drive_local_delete",
                       boxLabel: T("drive:checkbox_local_delete"), disabled: true,
-                      listeners: { check: function (cb, on) { if (on) self._confirmLocalDelete(cb); } } },
-                    help("drive:help_local_delete"),
-                    { xtype: "syno_combobox", fieldLabel: T("drive:label_poll"), name: "drive_poll",
-                      store: new Ext.data.ArrayStore({ fields: ["val", "label"], data: [
-                          [1, T("drive:poll_minute")], [5, T("drive:poll_minutes", [5])],
-                          [15, T("drive:poll_minutes", [15])], [30, T("drive:poll_minutes", [30])],
-                          [60, T("drive:poll_hour")]
-                      ]}),
-                      displayField: "label", valueField: "val",
-                      mode: "local", triggerAction: "all", editable: false, value: 5 },
-                    help("drive:help_poll")
+                      listeners: { check: function (cb, on) { if (on) self._confirmLocalDelete(cb); } } }
+                ]},
+                { xtype: "syno_fieldset", title: T("settings:section_maintenance"), items: [
+                    { xtype: "container", layout: "hbox", style: "margin: 4px 0;", items: [
+                        new SYNO.ux.Button({ text: T("settings:btn_reset_defaults"),
+                                             handler: function () { self._resetDefaults(); } }),
+                        { xtype: "box", width: 10 },
+                        new SYNO.ux.Button({ text: T("settings:btn_reset_database"),
+                                             handler: function () { self._resetDb(); } })
+                    ]}
                 ]}
             ]
         });
@@ -5149,6 +5204,44 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
 
     _field: function (name) {
         return this.form.getForm().findField(name);
+    },
+
+    // Maintenance, like the photo settings
+    _resetDefaults: function () {
+        this._maintenance("reset_defaults", SYNO.SDS.iCloudSync._T("settings:confirm_reset_defaults_title"),
+            SYNO.SDS.iCloudSync._T("drive:confirm_reset_defaults"), SYNO.SDS.iCloudSync._T("settings:btn_reset_defaults"), SYNO.SDS.iCloudSync._T("settings:msg_reset_defaults_ok"));
+    },
+
+    _resetDb: function () {
+        this._maintenance("reset_db", SYNO.SDS.iCloudSync._T("settings:confirm_reset_database_title"),
+            SYNO.SDS.iCloudSync._T("drive:confirm_reset_db"), SYNO.SDS.iCloudSync._T("settings:btn_reset_database"), SYNO.SDS.iCloudSync._T("drive:msg_reset_db_ok"));
+    },
+
+    _maintenance: function (action, title, msg, btn, done) {
+        var self = this, accountId = this.accountId;
+        if (!accountId) return;
+        SYNO.SDS.iCloudSync._showDialog({
+            title: title, msg: msg, level: "question",
+            buttons: [
+                { text: SYNO.SDS.iCloudSync._T("common:cancel"), choice: "cancel" },
+                { text: btn, primary: true, choice: "ok" }
+            ],
+            onClick: function (choice) {
+                if (choice !== "ok") return;
+                self.appWin.apiRequest("drive", { action: action, account_id: accountId }, function (success, data, errMsg) {
+                    if (!success) {
+                        SYNO.SDS.iCloudSync._showMsg(SYNO.SDS.iCloudSync._T("overview:status_error"),
+                            Ext.util.Format.htmlEncode(errMsg || SYNO.SDS.iCloudSync._T("settings:msg_reset_failed")), "error");
+                        return;
+                    }
+                    // Both settings tabs show parts of the Drive settings
+                    SYNO.SDS.iCloudSync.Drive.tabs().forEach(function (t) {
+                        if (t instanceof SYNO.SDS.iCloudSync.DriveSettings && t.accountId === accountId) t.load();
+                    });
+                    SYNO.SDS.iCloudSync._showMsg(title, done, "info");
+                }, 120000);
+            }
+        });
     },
 
     loadAccount: function (accountData) {
@@ -5170,6 +5263,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
                 self._field("drive_remote_delete").setValue(s.remote_delete || "trash");
             } else {
                 self._field("drive_poll").setValue(s.poll_minutes || 5);
+                self._field("drive_parallel").setValue(s.parallel || 4);
                 self._field("drive_mode").setValue(s.mode || "download");
                 self._savedMode = s.mode || "download";
                 self._applying = true;
@@ -5206,7 +5300,8 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
         var self = this, T = SYNO.SDS.iCloudSync._T;
         var values = this.part === "target"
             ? { target_dir: this.targetField.getValue(), remote_delete: this._field("drive_remote_delete").getValue() }
-            : { poll_minutes: this._field("drive_poll").getValue(), mode: this._field("drive_mode").getValue(),
+            : { poll_minutes: this._field("drive_poll").getValue(), parallel: this._field("drive_parallel").getValue(),
+                mode: this._field("drive_mode").getValue(),
                 local_delete: this._field("drive_local_delete").getValue() ? "trash" : "off" };
         // From here on the app writes to iCloud Drive: confirm once
         if (values.mode === "two_way" && this._savedMode !== "two_way" && confirmed !== true) {
@@ -5389,6 +5484,15 @@ Ext.define("SYNO.SDS.iCloudSync.AccountTab", {
             btn = "ics-btn-red";
             statusTxt = '<span class="ics-status-err">' + T("overview:status_reauth_needed") + '</span>';
         }
+        // A running sync shows on the account too (states from the status poll)
+        var live = (this.appWin.accountList._svc || {})[a.id] || {};
+        var syncing = [["photos", T("nav:photos")], ["drive", T("nav:drive")]].filter(function (k) {
+            return sv[k[0]] && (live[k[0]] || {}).state === "syncing";
+        });
+        if (a.status === "authenticated" && syncing.length) {
+            icon = "ics-icon-syncing"; title = T("overview:status_syncing");
+            sub = syncing.map(function (k) { return k[1]; }).join(" · ");
+        }
         var btnHtml = btn ? '<div style="margin-top: 12px;"><a href="#" class="ics-ov-action-btn ' + btn +
             ' ics-act" data-ics="reauth">' + T("overview:btn_reauth") + '</a></div>' : "";
 
@@ -5404,12 +5508,19 @@ Ext.define("SYNO.SDS.iCloudSync.AccountTab", {
             driveInfo = !drive.settings.target_dir ? T("drive:status_no_target")
                 : T("account:drive_summary", [(st.files || 0).toLocaleString(), D.fmtSize(st.size), when(st.last_run || p.finished_at)]);
         }
+        var bar = function (pct) {
+            return '<div style="display: flex; align-items: center; gap: 10px;">' +
+                '<div style="flex: 0 0 240px; background: #e5e7eb; border-radius: 4px; height: 8px; overflow: hidden;">' +
+                '<div style="background: #2a84ff; height: 100%; width: ' + pct + '%; transition: width .3s;"></div></div>' +
+                '<span style="color: #888; font-size: 12px;">' + T("overview:status_syncing") + ' · ' + pct + ' %</span></div>';
+        };
         var service = function (key, on, label, info) {
             return '<tr><td style="width: 160px;"><span class="ics-act" data-ics="' + key + '" ' +
                 'style="display: inline-flex; align-items: center; gap: 10px; cursor: pointer; color: #333;">' +
                 '<span class="' + (on ? "syno-ux-checkbox-checked" : "syno-ux-checkbox") + '" style="width:16px;height:16px;"></span>' +
                 '<span class="ics-nav-ico ics-nav-ico-' + key + '"></span>' + label + '</span></td>' +
-                '<td>' + (on ? info : '<span style="color:#999;">' + T("account:service_off") + '</span>') + '</td></tr>';
+                '<td>' + (!on ? '<span style="color:#999;">' + T("account:service_off") + '</span>'
+                    : (live[key] || {}).state === "syncing" ? bar((live[key] || {}).pct || 0) : info) + '</td></tr>';
         };
 
         this.body.update('<div style="padding: 20px;">' +
@@ -5543,6 +5654,23 @@ Ext.define("SYNO.SDS.iCloudSync.LogViewer", {
             }
         });
 
+        // Lines of one service only (the backend tells them by module)
+        this.areaCombo = new SYNO.ux.ComboBox({
+            store: new Ext.data.ArrayStore({
+                fields: ["val", "label"],
+                data: [["", SYNO.SDS.iCloudSync._T("log:area_all")], ["photos", SYNO.SDS.iCloudSync._T("nav:photos")],
+                       ["drive", SYNO.SDS.iCloudSync._T("nav:drive")]]
+            }),
+            displayField: "label", valueField: "val", mode: "local", triggerAction: "all",
+            editable: false, width: 120, value: "",
+            listeners: {
+                select: function (combo, record) {
+                    self.logStore.baseParams.area = record.get("val");
+                    self.logStore.load({ params: { start: 0, limit: pageSize } });
+                }
+            }
+        });
+
         this.retentionCombo = new SYNO.ux.ComboBox({
             store: new Ext.data.ArrayStore({
                 fields: ["val", "label"],
@@ -5629,6 +5757,9 @@ Ext.define("SYNO.SDS.iCloudSync.LogViewer", {
                     }
                 }),
                 "->",
+                { xtype: "label", text: SYNO.SDS.iCloudSync._T("log:label_area"), style: "font-size: 12px; color: #666; margin-right: 6px;" },
+                this.areaCombo,
+                { xtype: "tbspacer", width: 12 },
                 { xtype: "label", text: SYNO.SDS.iCloudSync._T("log:label_retention"), style: "font-size: 12px; color: #666; margin-right: 6px;" },
                 this.retentionCombo,
                 { xtype: "tbspacer", width: 12 },

@@ -41,6 +41,20 @@ def handle(params):
     return {"success": False, "error": {"code": 101, "message": "Unknown action"}}
 
 
+# Which part of the app wrote a line (log filter "area"); auth, scheduler
+# and notifications belong to neither and show under "all" only
+_PHOTO_MODULES = ("sync_engine", "sync_runner", "sync_manifest", "heic_converter", "immich_client",
+                  "move_engine", "move_runner", "pyicloud_ipd.services.photos")
+
+
+def _area(module):
+    if module.startswith("drive"):
+        return "drive"
+    if module in _PHOTO_MODULES:
+        return "photos"
+    return ""
+
+
 def _parse_log_lines(log_dir):
     """Read and parse all log files into structured records."""
     log_files = ["sync.log", "cron.log"]
@@ -64,13 +78,15 @@ def _parse_log_lines(log_dir):
                     level = "info"
                     timestamp = ""
                     message = line
+                    module = ""
 
                     # Parse: "2026-04-11 19:50:40 [INFO] module: message"
-                    m = re.match(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})\s+\[(\w+)\]\s+\S+:\s*(.*)", line)
+                    m = re.match(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})\s+\[(\w+)\]\s+(\S+):\s*(.*)", line)
                     if m:
                         timestamp = m.group(1)
                         level = m.group(2).lower()
-                        message = m.group(3)
+                        module = m.group(3)
+                        message = m.group(4)
                     else:
                         m2 = re.match(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})\s+(.*)", line)
                         if m2:
@@ -88,6 +104,7 @@ def _parse_log_lines(log_dir):
                     records.append({
                         "level": level,
                         "timestamp": timestamp,
+                        "area": _area(module),
                         "message": log_utils.redact(message)
                     })
         except Exception:
@@ -122,6 +139,10 @@ def _list_logs(params):
             r for r in all_records
             if _LEVEL_RANK.get(r.get("level", "info"), 1) >= threshold
         ]
+
+    area = params.getvalue("area", "").strip()
+    if area in ("drive", "photos"):
+        all_records = [r for r in all_records if r.get("area") == area]
 
     total = len(all_records)
     page = all_records[offset:offset + limit]

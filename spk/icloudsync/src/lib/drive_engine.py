@@ -28,7 +28,7 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 import config_manager
 import icloud_client
 import notifier
-from drive_client import (ROOT, DriveClient, DownloadStopped, TokenExpired,
+from drive_client import (ROOT, ZONE, DriveClient, DownloadStopped, TokenExpired,
                           content_tag, folder_id, full_name)
 from drive_manifest import DriveManifest
 
@@ -47,8 +47,22 @@ BRAKE_RATIO = 0.10
 # Downloads are held back when they would leave less than this free on the
 # target volume, until the user confirms or frees space
 SPACE_RESERVE = 1024 ** 3
-PARALLEL_DOWNLOADS = 4
+PARALLEL_DOWNLOADS = 4  # default of the "parallel" setting
+URL_PREFETCH = 100     # download URLs fetched per request
 _FOLDER_TYPES = ("FOLDER", "APP_LIBRARY")
+
+
+def _package_copy(path, item):
+    """A package (iWork document, .rtfd, 1Password keychain …) is a folder
+    in iCloud and comes down as a ZIP of another size than listed: a ZIP
+    here for a file that is no .zip there is such a download."""
+    import zipfile
+    if (item.get("extension") or "").lower() == "zip":
+        return False
+    try:
+        return zipfile.is_zipfile(path)
+    except OSError:
+        return False
 
 
 class _Stat:
@@ -1001,10 +1015,30 @@ class _DriveSync:
             with lock:
                 p.bytes_done += n
 
+        # Asking for each file's download URL costs ~0.5 s, more than most
+        # small files take to load: the first worker to need one fetches it
+        # for the next 100 files in one request
+        urls, url_lock = {}, threading.Lock()
+        order, pos = [], {}  # the files really downloaded, filled below
+
+        def url_for(item):
+            with url_lock:
+                if item["docwsid"] not in urls:
+                    i = pos[item["docwsid"]]
+                    batch = [it for it in order[i:i + URL_PREFETCH]
+                             if it["docwsid"] not in urls and (it.get("zone") or ZONE) == ZONE]
+                    try:
+                        urls.update(self.drive.download_urls(batch))
+                    except Exception as e:
+                        LOGGER.info("Download URLs in one request failed (%s), asking one by one", e)
+                    for it in batch:
+                        urls.setdefault(it["docwsid"], None)
+                return urls.pop(item["docwsid"], None)
+
         def work(d):
             item, _parent, _name, rel, _row = d
             part = os.path.join(self.tmp_dir, "%s.%s.part" % (item["docwsid"], content_tag(item.get("etag"))))
-            self.drive.download(item, part, should_stop=self.stopped, on_bytes=on_bytes)
+            self.drive.download(item, part, should_stop=self.stopped, on_bytes=on_bytes, url=url_for(item))
             return part
 
         todo = []
@@ -1021,12 +1055,18 @@ class _DriveSync:
             todo.append(d)
         if not self._space_ok(todo):
             return
+        order.extend(d[0] for d in todo)
+        pos.update((it["docwsid"], i) for i, it in enumerate(order))
         # Copies already there were adopted above: count real downloads only
         p.files_total = len(todo)
         p.bytes_total = sum(d[0].get("size") or 0 for d in todo)
         p.save()
 
-        with ThreadPoolExecutor(max_workers=PARALLEL_DOWNLOADS) as pool:
+        try:
+            workers = max(1, min(8, int(self.settings.get("parallel") or PARALLEL_DOWNLOADS)))
+        except (TypeError, ValueError):
+            workers = PARALLEL_DOWNLOADS
+        with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {pool.submit(work, d): d for d in todo}
             for fut in as_completed(futures):
                 item, parent, name, rel, _row = futures[fut]
@@ -1120,7 +1160,8 @@ class _DriveSync:
         elif row is None:
             # Unknown to us: a copy from an earlier, interrupted run or one
             # the user put there. Same size and date -> adopt it.
-            if st.st_size == item.get("size") and abs(st.st_mtime - item["_mtime"]) < 2:
+            if abs(st.st_mtime - item["_mtime"]) < 2 and (
+                    st.st_size == item.get("size") or _package_copy(dest, item)):
                 self.m.put_file(item, parent, name, st)
                 self.m.commit()
                 return False
