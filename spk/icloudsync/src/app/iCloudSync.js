@@ -4276,7 +4276,6 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
         SYNO.SDS.iCloudSync._bindActions(this, function (action) {
             if (!self.accountId) return;
             if (action === "start") self.start(false);
-            else if (action === "full") self.start(true);
             else if (action === "stop") self.stop();
             else if (action === "confirm") self.confirmDeletes();
             else if (action === "release") self.releaseHold();
@@ -4490,7 +4489,6 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
         }
         if (!running && !hold) {
             btns.push(this._btn("start", T("overview:btn_sync_now"), "ics-btn-blue", !ready));
-            btns.push(this._btn("full", T("drive:btn_full"), "", !ready));
             if (this._pending || this._pendingLocal || this._pendingChanges || this._pendingLocalChanges) {
                 btns.push(this._btn("confirm", this._confirmLabel(), "ics-btn-red"));
             }
