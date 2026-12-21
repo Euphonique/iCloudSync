@@ -943,9 +943,8 @@ def _run_sync_locked(account_id):
     if isinstance(target_dir, str) and target_dir.startswith("__UNRESOLVED_HOME__:"):
         progress.status = "error"
         progress.error = (
-            "Konnte den DSM-Benutzer für das Home-Verzeichnis %r nicht "
-            "ermitteln. Bitte einen expliziten Volume-Pfad wählen "
-            "(z.B. %s)." % (raw_target, config_manager.DEFAULT_TARGET_DIR)
+            "Could not resolve the DSM user of the home folder %r. "
+            "Choose another target folder (e.g. %s)." % (raw_target, config_manager.DEFAULT_TARGET_DIR)
         )
         progress.save()
         return progress

@@ -131,7 +131,7 @@ def run_move(account_id, old_dir, new_dir):
 
     if not old_dir or not new_dir:
         progress.status = "error"
-        progress.error = "Quell- oder Zielordner fehlt."
+        progress.error = "Source or target folder is missing."
         progress.save()
         return progress
 
@@ -145,7 +145,7 @@ def run_move(account_id, old_dir, new_dir):
         os.makedirs(new_dir, exist_ok=True)
     except OSError as e:
         progress.status = "error"
-        progress.error = "Zielordner nicht anlegbar: %s" % e
+        progress.error = "The target folder cannot be created: %s" % e
         progress.save()
         return progress
 
@@ -237,7 +237,7 @@ def run_move(account_id, old_dir, new_dir):
                                 "Refusing to overwrite existing destination: %s", new_path
                             )
                             progress.failed_files += 1
-                            progress.error = "Ziel existiert bereits: %s" % rel
+                            progress.error = "Already exists in the target folder: %s" % rel
                             continue
                         # Same inode (already moved+hardlinked): just refresh
                         # the manifest path and drop the duplicate at old_path.
@@ -278,7 +278,7 @@ def run_move(account_id, old_dir, new_dir):
                             new_path, old_path, rm_err
                         )
                         progress.failed_files += 1
-                        progress.error = "Quelle nicht löschbar: %s" % rel
+                        progress.error = "Cannot delete from the old folder: %s" % rel
                         continue
 
                     sync_manifest.update_path(account_id, record_id, album, new_path)

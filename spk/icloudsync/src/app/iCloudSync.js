@@ -159,6 +159,23 @@ SYNO.SDS.iCloudSync.whenText = function (ts) {
 };
 
 // Status-card progress bar, as on the photo status page
+// A backend message in the user's language: the backend sends a key and
+// its arguments for every message a user can see (lib/messages.py); an
+// unknown one (e.g. a raw error from Apple) is shown as it is. Plain text.
+SYNO.SDS.iCloudSync.errText = function (key, args, fallback) {
+    if (key) {
+        var t = SYNO.SDS.iCloudSync._T("errors:" + key, args || []);
+        if (t.indexOf("errors:") !== 0) return t;
+    }
+    return fallback || "";
+};
+
+// Translated warnings of a sync run (progress.warnings_keyed)
+SYNO.SDS.iCloudSync.warnTexts = function (data) {
+    var list = data.warnings_keyed || (data.warnings || []).map(function (w) { return { text: w }; });
+    return list.map(function (w) { return SYNO.SDS.iCloudSync.errText(w.key, w.args, w.text); });
+};
+
 SYNO.SDS.iCloudSync.progressHtml = function (pct, text) {
     return '<div style="margin:8px 0;">' +
         '<div style="background:#e5e7eb;border-radius:4px;height:8px;overflow:hidden;">' +
@@ -639,10 +656,7 @@ Ext.define("SYNO.SDS.iCloudSync.MainWindow", {
             success: function (response) {
                 try {
                     var json = Ext.decode(response.responseText);
-                    var errMsg = json.error ? json.error.message : "";
-                    // Backend messages are English; this one the user must understand
-                    if (json.error && json.error.no_permission) errMsg = SYNO.SDS.iCloudSync._T("settings:no_permission_save");
-                    if (json.error && json.error.code === 403 && !json.error.no_permission && /another DSM user/.test(errMsg)) errMsg = SYNO.SDS.iCloudSync._T("settings:foreign_account");
+                    var errMsg = json.error ? SYNO.SDS.iCloudSync.errText(json.error.key, json.error.args, json.error.message) : "";
                     if (callback) callback(json.success, json.data || {}, errMsg, json.error || null);
                 } catch (e) {
                     if (callback) callback(false, {}, SYNO.SDS.iCloudSync._T("common:invalid_response"));
@@ -1220,8 +1234,7 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                     self._pollSyncStatus(accountData.id);
                 } else {
                     if (pendingSyncError && data.status === "error") {
-                        self._setErrorState(SYNO.SDS.iCloudSync._T("overview:status_error"),
-                            Ext.util.Format.htmlEncode(pendingSyncError));
+                        self._showSyncError(pendingSyncError);
                     }
                     self._watchForSync(accountData.id);
                 }
@@ -1314,6 +1327,28 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                     self._stopSync();
                 });
             }
+        }
+    },
+
+    // Error of a photo sync, in the user's language; a target folder the
+    // package may not write to gets the same "grant access" button as Drive
+    _showSyncError: function (data) {
+        var self = this, T = SYNO.SDS.iCloudSync._T, enc = Ext.util.Format.htmlEncode;
+        var html = enc(SYNO.SDS.iCloudSync.errText(data.error_key, data.error_args, data.error));
+        var target = data.error_key === "target_not_writable" ? (data.error_args || [])[0] : null;
+        if (target) {
+            html += '<div style="margin-top: 10px;"><a href="#" id="ics-grant-btn" class="ics-ov-action-btn ics-btn-blue">' +
+                T("drive:btn_grant") + '</a></div>';
+        }
+        this._setErrorState(T("overview:status_error"), html);
+        var btn = target && Ext.get("ics-grant-btn");
+        if (btn) {
+            btn.on("click", function (e) {
+                e.preventDefault();
+                SYNO.SDS.iCloudSync.ensureWritable(self.appWin, target, function (ok) {
+                    if (ok && self._startSync) self._startSync();
+                });
+            });
         }
     },
 
@@ -1420,9 +1455,9 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
         var hasWarnings = (data.warnings && data.warnings.length > 0) || (data.failed_photos > 0);
         if (warnRow && warnEl) {
             if (hasWarnings) {
-                var warnList = (data.warnings || []).slice();
+                var warnList = SYNO.SDS.iCloudSync.warnTexts(data);
                 if (data.failed_photos > 0 && warnList.length === 0) {
-                    warnList.push(data.failed_photos + " file(s) failed");
+                    warnList.push(SYNO.SDS.iCloudSync._T("errors:failed_files", [data.failed_photos]));
                 }
                 warnRow.style.display = "";
                 warnEl.update(Ext.util.Format.htmlEncode(warnList.join("; ")) +
@@ -1588,9 +1623,9 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                 var pw = Ext.get("ics-sync-progress"); if (pw) pw.dom.style.display = "none";
                 var hasWarnings = (data.warnings && data.warnings.length > 0) || (data.failed_photos > 0);
                 if (hasWarnings) {
-                    var warnList = (data.warnings || []).slice();
+                    var warnList = SYNO.SDS.iCloudSync.warnTexts(data);
                     if (data.failed_photos > 0 && warnList.length === 0) {
-                        warnList.push(data.failed_photos + " file(s) failed");
+                        warnList.push(SYNO.SDS.iCloudSync._T("errors:failed_files", [data.failed_photos]));
                     }
                     self.appWin.statusBar.body.update(SYNO.SDS.iCloudSync._T("overview:status_complete_warnings"));
                     self._setWarningState(
@@ -1609,7 +1644,7 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
             } else if (data.status === "error") {
                 self._stopRequested = false;
                 var pw2 = Ext.get("ics-sync-progress"); if (pw2) pw2.dom.style.display = "none";
-                self._setErrorState(SYNO.SDS.iCloudSync._T("overview:status_error"), Ext.util.Format.htmlEncode(data.error));
+                self._showSyncError(data);
                 self.appWin.statusBar.body.update(SYNO.SDS.iCloudSync._T("overview:status_sync_failed"));
                 // Re-fetch account list so the UI picks up status changes
                 // (e.g. re_auth_needed after token expiry).  After refreshing
@@ -1617,7 +1652,7 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                 // connection info and reauth button reflect the new state.
                 // The reload re-renders the card, so keep the error to
                 // re-apply it there (it was wiped right away before).
-                self._pendingSyncError = data.error || "";
+                self._pendingSyncError = data;
                 self._reloadCurrentAccount();
             } else if (data.status === "stopped") {
                 self._stopRequested = false;
@@ -1691,7 +1726,7 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                 var pw2 = Ext.get("ics-sync-progress"); if (pw2) pw2.dom.style.display = "none";
                 if (!quietIfIdle) {
                     self._setErrorState(SYNO.SDS.iCloudSync._T("overview:error_move_failed"),
-                        Ext.util.Format.htmlEncode(data.error || ""));
+                        Ext.util.Format.htmlEncode(SYNO.SDS.iCloudSync.errText(data.error_key, data.error_args, data.error)));
                 }
             } else if (data.status === "stopped") {
                 self._moveStopRequested = false;
@@ -4384,8 +4419,8 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
             icon = "ics-icon-err"; title = T("drive:status_error_title");
             // The package may not write to the target yet (e.g. the default
             // home/iCloud/Drive): offer to grant it with the user's session
-            this._notWritable = /not writable by the package user/.test(p.error || "") ? s.target_dir : null;
-            sub.push(this._notWritable ? T("drive:error_not_writable", [enc(s.target_dir)]) : enc(p.error || ""));
+            this._notWritable = p.error_key === "target_not_writable" ? s.target_dir : null;
+            sub.push(enc(SYNO.SDS.iCloudSync.errText(p.error_key, p.error_args, p.error)));
             if (this._notWritable) btns.push(this._btn("grant", T("drive:btn_grant"), "ics-btn-blue"));
         } else if (p.finished_at) {
             icon = (p.failed || this._pending || this._pendingLocal || this._space) ? "ics-icon-warn" : "ics-icon-ok";
@@ -4422,7 +4457,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
         // Same rows, labels and order as the photo status page
         var poll = s.poll_minutes >= 60 ? T("drive:poll_hour")
             : s.poll_minutes === 1 ? T("drive:poll_minute") : T("drive:poll_minutes", [s.poll_minutes || 5]);
-        var warnings = (p.warnings || []).map(enc);
+        var warnings = SYNO.SDS.iCloudSync.warnTexts(p).map(enc);
         if (p.failed || p.conflicts) warnings.unshift(T("drive:warn_issues", [p.failed || 0, p.conflicts || 0]));
         var rows = [
             [T("overview:label_synced"), (st.files || p.finished_at)

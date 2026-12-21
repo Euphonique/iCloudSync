@@ -273,7 +273,7 @@ def _set_config(params):
 
     if _sync_running(account_id):
         return {"success": False, "error": {"code": 305,
-            "message": "Einstellungen k\u00f6nnen nicht ge\u00e4ndert werden, solange eine Synchronisation l\u00e4uft. Bitte stoppe den Sync zuerst."}}
+            "message": "Settings cannot be changed while a sync is running. Please stop the sync first."}}
 
     config_json = params.getvalue("config", "").strip()
     if not config_json:
@@ -365,7 +365,7 @@ def _set_album(params):
 
     if _sync_running(account_id):
         return {"success": False, "error": {"code": 305,
-            "message": "Albenauswahl kann nicht ge\u00e4ndert werden, solange eine Synchronisation l\u00e4uft. Bitte stoppe den Sync zuerst."}}
+            "message": "The album selection cannot be changed while a sync is running. Please stop the sync first."}}
 
     album_name = params.getvalue("album", "").strip()
     if not album_name:

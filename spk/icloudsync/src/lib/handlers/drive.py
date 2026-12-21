@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 import config_manager
 import drive_engine
+import messages
 from drive_manifest import DriveManifest
 
 
@@ -132,7 +133,7 @@ def _get(account_id):
             pass
     return {"success": True, "data": {
         "settings": settings,
-        "progress": progress.to_dict(),
+        "progress": messages.progress(progress.to_dict()),
         "stats": stats,
         "first_run_done": drive_engine.first_run_done(account_id),
         "next_check": next_check,

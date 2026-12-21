@@ -63,11 +63,11 @@ def _start(params):
 
     sp = SyncProgress.load(account_id)
     if sp.status in ("syncing", "starting"):
-        return {"success": False, "error": {"code": 303, "message": "Sync l\u00e4uft — bitte erst anhalten."}}
+        return {"success": False, "error": {"code": 303, "message": "A sync is running — please stop it first."}}
 
     mp = MoveProgress.load(account_id)
     if mp.status in ("starting", "moving") and _runner_alive(account_id):
-        return {"success": False, "error": {"code": 304, "message": "Verschiebung l\u00e4uft bereits."}}
+        return {"success": False, "error": {"code": 304, "message": "Moving is already running."}}
 
     progress = MoveProgress(account_id)
     progress.status = "starting"
@@ -125,7 +125,8 @@ def _status(params):
         progress.status = "stopped"
         if not progress.finished_at:
             progress.finished_at = int(_t.time())
-        progress.error = progress.error or "Move-Prozess nicht aktiv (abgestürzt oder beendet)."
+        progress.error = progress.error or "Sync process not running (crashed or killed)"
         progress.save()
 
-    return {"success": True, "data": progress.to_dict()}
+    import messages
+    return {"success": True, "data": messages.progress(progress.to_dict())}

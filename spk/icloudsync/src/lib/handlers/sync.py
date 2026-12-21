@@ -128,7 +128,8 @@ def _sync_status(params):
 
     heal_stale_progress(progress)
 
-    data = progress.to_dict()
+    import messages
+    data = messages.progress(progress.to_dict())
     data["next_scheduled_run"] = _next_scheduled_run
     data["sync_interval_hours"] = _sync_interval_hours
     try:

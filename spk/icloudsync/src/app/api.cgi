@@ -75,7 +75,9 @@ def respond(success, data=None, error=None, total=None):
     if data is not None:
         result["data"] = data
     if error is not None:
-        result["error"] = error
+        # Known messages get a key the UI translates (lib/messages.py)
+        import messages
+        result["error"] = messages.annotate(error)
     if total is not None:
         result["total"] = total
     body = json.dumps(result)
