@@ -230,6 +230,54 @@ SYNO.SDS.iCloudSync.realPath = function (path, cb) {
     });
 };
 
+// Gives the package user read/write on exactly one folder, creating it
+// first if needed — with the DSM user's own session, as File Station's
+// Properties › Permission does (SYNO.Core.ACL wants the real path in
+// file_path/files and File Station's path in dirPaths). Inherited rules
+// stay; cb(ok).
+SYNO.SDS.iCloudSync.grantFolder = function (data, cb) {
+    var real = data.real_path, fs = data.fs_path;
+    var cut = fs.lastIndexOf("/"), parent = cut > 0 ? fs.substr(0, cut) : "/", name = fs.substr(cut + 1);
+    var api = function (apiName, method, version, params, next) {
+        SYNO.API.Request({ api: apiName, method: method, version: version, params: params,
+            callback: function (ok, res) { next(ok, res || {}); } });
+    };
+    api("SYNO.FileStation.CreateFolder", "create", 2, { folder_path: [parent], name: [name], force_parent: true }, function () {
+        // (an existing folder makes create fail — fine, it is there)
+        api("SYNO.Core.ACL", "get", 1, { type: "all", file_path: real, include_noname_rules: true }, function (ok, res) {
+            if (!ok) return cb(false);
+            var own = (res.acl || []).filter(function (r) { return r.level === 0; });
+            if (own.some(function (r) { return r.owner_type === "user" && r.owner_name === "iCloudSync"; })) return cb(true);
+            var perm = {};
+            ["append_data", "delete", "delete_sub", "exe_file", "read_attr", "read_data", "read_ext_attr",
+             "read_perm", "write_attr", "write_data", "write_ext_attr"].forEach(function (k) { perm[k] = true; });
+            perm.change_perm = false;
+            perm.take_ownership = false;
+            var rules = own.map(function (r) {
+                return { owner_type: r.owner_type, owner_name: r.owner_name, owner_id: r.owner_id,
+                         permission_type: r.permission_type, permission: r.permission, inherit: r.inherit };
+            });
+            var rule = { owner_type: "user", owner_name: "iCloudSync", permission_type: "allow", permission: perm,
+                         inherit: { all_descendants: true, child_files: true, child_folders: true, this_folder: true } };
+            if (data.pkg_uid !== null && data.pkg_uid !== undefined) rule.owner_id = data.pkg_uid;
+            rules.push(rule);
+            api("SYNO.Core.ACL", "set", 1, { file_path: real, files: real, dirPaths: fs, change_acl: true,
+                                             inherited: true, rules: rules }, function (ok2, task) {
+                if (!ok2 || !task.task_id) return cb(false);
+                var tries = 0;
+                var poll = function () {
+                    api("SYNO.Core.ACL", "status", 1, { task_id: task.task_id }, function (ok3, st) {
+                        if (ok3 && st.finished) return cb(true);
+                        if (++tries > 15) return cb(false);
+                        setTimeout(poll, 1000);
+                    });
+                };
+                poll();
+            });
+        });
+    });
+};
+
 SYNO.SDS.iCloudSync.showNotWritable = function (path, data) {
     var T = SYNO.SDS.iCloudSync._T, enc = Ext.util.Format.htmlEncode;
     SYNO.SDS.iCloudSync._showDialog({
@@ -265,16 +313,26 @@ SYNO.SDS.iCloudSync.ensureWritable = function (appWin, path, cb) {
                 SYNO.SDS.iCloudSync._T("settings:no_permission", [Ext.util.Format.htmlEncode(path)]), "error");
             return cb(false);
         }
-        if (!data.share || data.no_acl_fs || !appWin.isAdmin) {
+        if (data.no_acl_fs) {
             SYNO.SDS.iCloudSync.showNotWritable(path, data);
             return cb(false);
         }
-        SYNO.SDS.iCloudSync.grantShare(data.share, function () {
-            check(function (again) {
-                if (again && again.writable) return cb(true);
-                SYNO.SDS.iCloudSync.showNotWritable(path, again || data);
-                cb(false);
+        var giveUp = function (last) {
+            SYNO.SDS.iCloudSync.showNotWritable(path, last || data);
+            cb(false);
+        };
+        // First choice: access to just this folder. Only administrators,
+        // and never for the home folders of all users, fall back to the
+        // whole shared folder.
+        var shareFallback = function () {
+            if (!data.share || data.share === "homes" || !appWin.isAdmin) return giveUp();
+            SYNO.SDS.iCloudSync.grantShare(data.share, function () {
+                check(function (again) { return again && again.writable ? cb(true) : giveUp(again); });
             });
+        };
+        if (!data.real_path || !data.fs_path) return shareFallback();
+        SYNO.SDS.iCloudSync.grantFolder(data, function () {
+            check(function (again) { return again && again.writable ? cb(true) : shareFallback(); });
         });
     });
 };
@@ -4187,6 +4245,13 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
             else if (action === "stop") self.stop();
             else if (action === "confirm") self.confirmDeletes();
             else if (action === "space") self.confirmSpace();
+            else if (action === "grant" && self._notWritable) {
+                // Grants iCloudSync access (admins) or explains the way; the
+                // sync then creates the folder itself
+                SYNO.SDS.iCloudSync.ensureWritable(self.appWin, self._notWritable, function (ok) {
+                    if (ok) self.start(false);
+                });
+            }
             else if (action === "folders") {
                 SYNO.SDS.iCloudSync.Drive.tabs().forEach(function (t) {
                     if (t instanceof SYNO.SDS.iCloudSync.DriveFolders && t.ownerCt && t.ownerCt.setActiveTab) {
@@ -4317,7 +4382,11 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
             btns.push(this._btn("stop", T("overview:btn_stop_sync"), "ics-btn-red"));
         } else if (p.status === "error") {
             icon = "ics-icon-err"; title = T("drive:status_error_title");
-            sub.push(enc(p.error || ""));
+            // The package may not write to the target yet (e.g. the default
+            // home/iCloud/Drive): offer to grant it with the user's session
+            this._notWritable = /not writable by the package user/.test(p.error || "") ? s.target_dir : null;
+            sub.push(this._notWritable ? T("drive:error_not_writable", [enc(s.target_dir)]) : enc(p.error || ""));
+            if (this._notWritable) btns.push(this._btn("grant", T("drive:btn_grant"), "ics-btn-blue"));
         } else if (p.finished_at) {
             icon = (p.failed || this._pending || this._pendingLocal || this._space) ? "ics-icon-warn" : "ics-icon-ok";
             title = this._space ? T("drive:space_title") : T("overview:status_uptodate");
@@ -5584,6 +5653,14 @@ SYNO.SDS.iCloudSync.toggleService = function (key) {
         if (!success) return;
         a.services = data.services;
         appWin.accountList.refreshAccounts(a.id);
+        // iCloud Drive switched on: prepare its target folder right away
+        // (the default home/iCloud/Drive is created and opened to iCloudSync)
+        if (key === "drive" && data.services && data.services.drive) {
+            appWin.apiRequest("drive", { action: "get", account_id: a.id }, function (ok, d) {
+                var target = ok && d && d.settings && d.settings.target_dir;
+                if (target) SYNO.SDS.iCloudSync.ensureWritable(appWin, target);
+            });
+        }
     });
 };
 

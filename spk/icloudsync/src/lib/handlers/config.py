@@ -114,6 +114,17 @@ def _validate_path(params):
     if not writable and fstype:
         no_acl = fstype.lower() in ("vfat", "exfat", "ntfs", "fuseblk", "msdos")
         result["no_acl_fs"] = no_acl
+    if not writable:
+        # The UI gives iCloudSync access to just this folder (created first
+        # if needed) with the user's own session: SYNO.Core.ACL needs the
+        # real path, File Station's path and the package user's id
+        import pwd
+        result["real_path"] = os.path.normpath(resolved)
+        result["fs_path"] = users._filestation_path(result["real_path"], users.current())
+        try:
+            result["pkg_uid"] = pwd.getpwnam("iCloudSync").pw_uid
+        except KeyError:
+            result["pkg_uid"] = None
 
     return {"success": True, "data": result}
 
