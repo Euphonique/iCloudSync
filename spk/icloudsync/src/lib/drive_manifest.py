@@ -64,6 +64,14 @@ class DriveManifest:
         if "local_inode" not in cols:
             self.conn.execute("ALTER TABLE folders ADD COLUMN local_inode INTEGER")
             self.conn.commit()
+        # Added with the NAS layout "iCloud Drive/" + "Apps/": the folder
+        # type (FOLDER / APP_LIBRARY) decides where a top-level folder goes.
+        # A manifest from the old flat layout knows no types and no current
+        # paths, so it starts over (files already there are adopted).
+        if "kind" not in cols:
+            self.conn.execute("ALTER TABLE folders ADD COLUMN kind TEXT")
+            self.conn.commit()
+            self.clear()
 
     def close(self):
         self.conn.close()
@@ -87,21 +95,22 @@ class DriveManifest:
     # --- folders ---
 
     def all_folders(self):
-        """{drivewsid: {"parent", "name", "docwsid", "inode"}}"""
+        """{drivewsid: {"parent", "name", "docwsid", "inode", "kind"}}"""
         return {r["drivewsid"]: {"parent": r["parent"], "name": r["name"], "docwsid": r["docwsid"],
-                                 "inode": r["local_inode"]}
+                                 "inode": r["local_inode"], "kind": r["kind"]}
                 for r in self.conn.execute("SELECT * FROM folders")}
 
     def set_folder_inode(self, drivewsid, inode):
         self.conn.execute("UPDATE folders SET local_inode = ? WHERE drivewsid = ?", (inode, drivewsid))
 
-    def put_folder(self, drivewsid, docwsid, parent, name):
-        # Not INSERT OR REPLACE: that would drop the stored local inode
-        cur = self.conn.execute("UPDATE folders SET docwsid = ?, parent = ?, name = ? WHERE drivewsid = ?",
-                                (docwsid, parent, name, drivewsid))
+    def put_folder(self, drivewsid, docwsid, parent, name, kind=None):
+        # Not INSERT OR REPLACE: that would drop the stored local inode.
+        # kind None keeps the stored one (callers that only move or rename)
+        cur = self.conn.execute("UPDATE folders SET docwsid = ?, parent = ?, name = ?, kind = COALESCE(?, kind) "
+                                "WHERE drivewsid = ?", (docwsid, parent, name, kind, drivewsid))
         if not cur.rowcount:
-            self.conn.execute("INSERT INTO folders (drivewsid, docwsid, parent, name) VALUES (?, ?, ?, ?)",
-                              (drivewsid, docwsid, parent, name))
+            self.conn.execute("INSERT INTO folders (drivewsid, docwsid, parent, name, kind) VALUES (?, ?, ?, ?, ?)",
+                              (drivewsid, docwsid, parent, name, kind or "FOLDER"))
 
     def delete_folder(self, drivewsid):
         self.conn.execute("DELETE FROM folders WHERE drivewsid = ?", (drivewsid,))

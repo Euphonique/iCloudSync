@@ -23,7 +23,7 @@ import logging
 import os
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 
 import config_manager
 import icloud_client
@@ -34,6 +34,9 @@ from drive_manifest import DriveManifest
 
 LOGGER = logging.getLogger("drive_engine")
 
+# NAS layout below the target folder
+DRIVE_DIR = "iCloud Drive"
+APPS_DIR = "Apps"
 TMP_DIR = ".icloudsync-tmp"
 TRASH_DIR = ".icloudsync-trash"
 FULL_SCAN_SECONDS = 24 * 3600
@@ -671,7 +674,7 @@ class _DriveSync:
                 elif is_folder:
                     seen_folders.add(it["drivewsid"])
                     new[it["drivewsid"]] = {"parent": fid, "name": full_name(it),
-                                            "docwsid": it.get("docwsid")}
+                                            "docwsid": it.get("docwsid"), "kind": it.get("type")}
                 else:
                     seen_files[it["docwsid"]] = (it, fid)
 
@@ -696,7 +699,7 @@ class _DriveSync:
         old_path = self._path_fn(old)
         new_path = self._path_fn(new)
         cur = {f: old_path(f) for f in old}
-        cur[ROOT] = ""
+        cur[ROOT] = old_path(ROOT)
 
         # 1. moved/renamed folders, top-down so parents move first
         moved = [f for f in seen_folders if f in old and old_path(f) is not None
@@ -712,7 +715,7 @@ class _DriveSync:
                 continue
             try:
                 os.makedirs(_join(self.target, rel), exist_ok=True)
-                m.put_folder(f, new[f]["docwsid"], new[f]["parent"], new[f]["name"])
+                m.put_folder(f, new[f]["docwsid"], new[f]["parent"], new[f]["name"], new[f].get("kind"))
                 cur[f] = rel
             except (OSError, ValueError) as e:
                 LOGGER.error("Could not create folder %s: %s", rel, e)
@@ -783,7 +786,19 @@ class _DriveSync:
 
     @staticmethod
     def _path_fn(folders):
-        memo = {ROOT: ""}
+        """f -> its path below the target folder. iCloud Drive goes into
+        "iCloud Drive/", app folders into "Apps/<app>/": both names are
+        ours, so a folder of the user can never meet an app folder of the
+        same name. Apps with the same name get their id appended."""
+        memo = {ROOT: DRIVE_DIR}
+        apps = sorted(f for f, v in folders.items() if v["parent"] == ROOT and v.get("kind") == "APP_LIBRARY")
+        taken = set()
+        for f in apps:
+            name = folders[f]["name"]
+            if name in taken:
+                name = "%s (%s)" % (name, folders[f].get("docwsid") or f.rsplit(":", 1)[-1])
+            taken.add(name)
+            memo[f] = APPS_DIR + "/" + name
 
         def path(f, depth=0):
             if f in memo:
@@ -792,7 +807,7 @@ class _DriveSync:
             if not v or depth > 200:
                 return None
             parent = path(v["parent"], depth + 1)
-            res = None if parent is None else (parent + "/" + v["name"] if parent else v["name"])
+            res = None if parent is None else parent + "/" + v["name"]
             memo[f] = res
             return res
         return path
@@ -818,7 +833,7 @@ class _DriveSync:
                 cur[k] = dst_rel
             elif v and v.startswith(prefix):
                 cur[k] = dst_rel + v[len(src_rel):]
-        self.m.put_folder(f, info["docwsid"], info["parent"], info["name"])
+        self.m.put_folder(f, info["docwsid"], info["parent"], info["name"], info.get("kind"))
 
     def _move_file(self, src_rel, dst_rel):
         src, dst = _join(self.target, src_rel), _join(self.target, dst_rel)
@@ -984,7 +999,8 @@ class _DriveSync:
                     part = fut.result()
                     self._install(part, item, parent, name, rel)
                     p.files_done += 1
-                except DownloadStopped:
+                except (DownloadStopped, CancelledError):
+                    # stopped mid-file, or cancelled before it started
                     pass
                 except Exception as e:
                     problem = self._write_problem(e)

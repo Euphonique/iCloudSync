@@ -114,7 +114,7 @@ def scan(m, sel, target, dry=False):
 
     new_files_all = []
     for fid in sync_fids:
-        rel = "" if fid == ROOT else path_of(fid)
+        rel = path_of(fid)
         if rel is None:
             continue
         d = os.path.join(target, rel) if rel else target
@@ -367,6 +367,14 @@ class LocalSync:
         from drive_engine import _DriveSync
         info = folders[fid]
         subtree = _DriveSync._subtree(folders, fid)
+        if info.get("kind") == "APP_LIBRARY":
+            # An app's folder belongs to the app: only what was in it goes
+            LOGGER.warning("App folder deleted here: its synced files go to the iCloud trash, "
+                           "the app folder stays: %s/", info["name"])
+            self._delete_files([r for sub in subtree for r in self.m.files_in(sub)])
+            for sub in subtree:
+                self.m.set_folder_inode(sub, None)
+            return
         if not self._tree_unchanged(fid, subtree):
             # Unselected or newer items keep the folder in iCloud; the synced
             # files that were deleted with it still go (each one verified)
@@ -423,6 +431,10 @@ class LocalSync:
 
     def _move_folder(self, fid, parent, name, inode):
         info = self.m.all_folders()[fid]
+        if info.get("kind") == "APP_LIBRARY":
+            # iCloud does not rename or move an app's folder
+            LOGGER.warning("App folder renamed or moved here — not passed on to iCloud: %s", info["name"])
+            return
         try:
             item = self._remote(info["parent"], "drivewsid", fid)
             if not item:

@@ -49,6 +49,8 @@ The API key belongs to an Immich user, so each iCloud account can upload to a di
 
 Switch on **iCloud Drive** on the account page, pick a target folder and tick the folders to sync in the **Folders** tab — on any level, like selective sync in Synology Drive. App folders (Pages, Numbers, Keynote and the folders of other apps) are listed separately with their app icons.
 
+On the NAS, your iCloud Drive goes into `iCloud Drive/` and the app folders into `Apps/` inside the target folder — so a folder of yours named like an app (say `Pages`) never mixes with that app's folder. App folders cannot be renamed, moved or deleted from the NAS; deleting one there only sends the files in it to *Recently Deleted* (if deleting in iCloud is switched on).
+
 Start the first sync with *Sync now* on the **Status** tab. After that, iCloud Sync checks for changes every 5 minutes (1 minute to 1 hour, adjustable) through iCloud's change feed, so a check costs almost nothing when nothing has changed. Once a day it compares the whole selection.
 
 | Mode | What happens |

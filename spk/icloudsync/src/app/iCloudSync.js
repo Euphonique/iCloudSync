@@ -410,6 +410,8 @@ Ext.define("SYNO.SDS.iCloudSync.MainWindow", {
                 // Menus with one choice of several: DSM's radio image in place of the checkbox
                 ".ics-radio-menu .x-menu-group-item .x-menu-item-icon { background-image: url(/scripts/ext-3/ux/images/svg/radio_button.svg) !important; }" +
                 // Drive file list: no grid lines, quiet header
+                // Tick column: room for the 18 px checkbox, same row height as files
+                ".ics-drive-files .x-grid3-col-ics-drive-fcheck { padding: 7px 4px 0 !important; height: 34px; box-sizing: border-box; }" +
                 ".ics-drive-files .x-grid3, .ics-drive-files .x-grid3-body, .ics-drive-files .x-panel-body { border: none !important; }" +
                 ".ics-drive-files .x-grid3-header { background: #fff !important; border: none !important; border-bottom: 1px solid #e8edf2 !important; }" +
                 ".ics-drive-files .x-grid3-hd-row td, .ics-drive-files .x-grid3-hd { border: none !important; background: #fff !important; }" +
@@ -4078,6 +4080,16 @@ SYNO.SDS.iCloudSync.Drive = {
         return (b / 1073741824).toFixed(2) + " GB";
     },
 
+    // File Station's own type icons (16 px), misc.png for unknown types
+    FILE_ICONS: " 3fr 3g2 3gp 7z aac ac3 acc accdb accde accdr accdt actproj ad ade adn adp ai aif aiff akp amr ape applescript arw as asax asc ascx asf asm asmx asp aspx asr audio avi bin bkpi bmp bz2 c cc cda code cpp cr2 crw cs css cxx daa dat dcr divx dng doc docx dts dvr-ms erf exe f4v fla flac flv gif gz heic heif htm html ico ifo image img indd iso jpe jpeg jpg js jsx k25 kdc key m1v m2t m2ts m2v m3u m4a m4b m4v maf mam maq mar mat mda mdb mde mdf mdn mds mdt mdw mef mhtml mid misc mka mkv mos mov mp2 mp3 mp4 mpc mpe mpeg mpeg1 mpeg2 mpeg4 mpg mrw mts nef nrg numbers odoc ogg ogv orf osheet oslides otf pages pcm pdf pef php png pps ppsx ppt pptx psd ptx qt ra raf rar raw rm rmvb rtf rw2 sr2 srf swf tar tbz tgz tif tiff tp trp ts ttc ttf txt ufo video vob wav webm wma wmv wpl wri x3f xhtml xla xlam xlb xlc xld xlk xll xlm xls xlsb xlsm xlsx xlt xltm xlv xlw xml xvid zip ",
+    fileIcon: function (name, folder) {
+        var ext = folder ? "folder" : (/\.([^.\/]+)$/.exec(name || "") || [])[1];
+        ext = (ext || "").toLowerCase();
+        if (!folder && SYNO.SDS.iCloudSync.Drive.FILE_ICONS.indexOf(" " + ext + " ") < 0) ext = "misc";
+        return '<img src="/webman/modules/FileBrowser/images/1x/files_ext/' + ext + '.png" ' +
+            'style="width:16px;height:16px;vertical-align:middle;margin-right:6px;" />';
+    },
+
     // All three Drive tabs of the current account
     tabs: function () {
         var out = [];
@@ -4376,7 +4388,19 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
             }
         });
 
-        this.fileStore = new Ext.data.JsonStore({ fields: ["id", "zone", "parent", "name", "size", "modified", "state"], data: [] });
+        this.fileStore = new Ext.data.JsonStore({ fields: ["id", "kind", "zone", "parent", "name", "size", "modified", "state"], data: [] });
+        // Folders stay above the files whichever column is sorted
+        if (this.fileStore.createSortFunction) {
+            var baseSort = this.fileStore.createSortFunction;
+            this.fileStore.createSortFunction = function (field, dir) {
+                var f = baseSort.call(this, field, dir);
+                return function (a, b) {
+                    return (a.get("kind") === "folder" ? 0 : 1) - (b.get("kind") === "folder" ? 0 : 1) || f(a, b);
+                };
+            };
+        }
+        // Subfolders above the files, like File Station (per browser, default on)
+        try { this._showFolders = localStorage.getItem("ics-drive-subfolders") !== "off"; } catch (e) { this._showFolders = true; }
         this._basket = {};  // id -> {id, zone, name, modified, folder}
         this.fileGrid = new Ext.grid.GridPanel({
             cls: "ics-drive-files",
@@ -4385,23 +4409,48 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
             autoExpandColumn: "ics-drive-file",
             viewConfig: { emptyText: '<div style="padding: 20px; color: #999;">' + T("drive:no_files") + '</div>', deferEmptyText: false },
             columns: [
+                { id: "ics-drive-fcheck", width: 34, menuDisabled: true,
+                  // Files keep an empty box of the same height, so all rows line up
+                  renderer: function (v, meta, r) {
+                      return r.get("kind") === "folder" ? self._checkHtml(r) : '<div style="height: 16px; margin: 2px auto 0;"></div>';
+                  } },
                 { id: "ics-drive-file", header: T("drive:col_name"), dataIndex: "name", sortable: true,
-                  renderer: function (v) { return "📄 " + Ext.util.Format.htmlEncode(v); } },
+                  renderer: function (v, meta, r) { return self._fileNameHtml(r); } },
                 { header: T("drive:col_size"), dataIndex: "size", width: 90, sortable: true, align: "right",
-                  renderer: function (v) { return SYNO.SDS.iCloudSync.Drive.fmtSize(v); } },
+                  renderer: function (v, meta, r) {
+                      return r.get("kind") === "folder" && !v ? "" : SYNO.SDS.iCloudSync.Drive.fmtSize(v);
+                  } },
                 { header: T("drive:col_modified"), dataIndex: "modified", width: 150, sortable: true,
                   renderer: function (v) { return v ? SYNO.SDS.iCloudSync.fmtDate(Date.parse(v) / 1000) : ""; } },
-                { header: T("drive:col_state"), dataIndex: "state", width: 130,
-                  renderer: function (v) {
+                { header: T("drive:col_state") +
+                      '<span class="ics-files-more" title="' + T("drive:metric_toggle") + '" style="float:right;cursor:pointer;' +
+                      'display:inline-block;width:12px;height:16px;background:url(/scripts/ext-3/ux/images/1x/grid_bt_more.png) no-repeat 0 -4px;"></span>',
+                  dataIndex: "state", width: 130, menuDisabled: true,
+                  renderer: function (v, meta, r) {
+                      if (r.get("kind") === "folder") return "";
                       var c = { synced: "#4caf50", pending: "#057feb", off: "#999" }[v] || "#999";
                       return '<span style="color:' + c + ';">' + T("drive:file_" + v) + '</span>';
                   } }
             ],
-            // Ctrl/Shift for several files; double-click downloads one
+            // Ctrl/Shift for several files; double-click downloads a file
+            // or opens a folder
             sm: new Ext.grid.RowSelectionModel({ singleSelect: false }),
             listeners: {
+                headerclick: function (grid, col, e) {
+                    if (e.getTarget(".ics-files-more")) {
+                        e.stopEvent();
+                        self._filesViewMenu(e.getXY());
+                        return false;
+                    }
+                },
+                cellclick: function (grid, row, col) {
+                    var r = self.fileStore.getAt(row);
+                    if (col === 0 && r && r.get("kind") === "folder") self._toggle(r.get("id"));
+                },
                 rowdblclick: function (grid, row) {
-                    self._download([self.fileStore.getAt(row)]);
+                    var r = self.fileStore.getAt(row);
+                    if (r.get("kind") === "folder") self._open(r.get("id"));
+                    else self._download([r]);
                 },
                 rowcontextmenu: function (grid, row, e) {
                     e.stopEvent();
@@ -4550,6 +4599,54 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
 
     // While a folder is fetched (can take a while) the empty list says so,
     // instead of "No files", which looked like an empty folder
+    // File list rows: the folder's subfolders (if shown) above its files
+    _fileRows: function (id, files) {
+        var self = this, rows = [], node = this._nodes[id];
+        if (this._showFolders && node && node.children) {
+            node.children.forEach(function (c) {
+                var n = self._nodes[c];
+                rows.push({ id: c, kind: "folder", parent: id, name: n.name, size: n.size || 0, modified: "", state: "" });
+            });
+        }
+        (files || []).forEach(function (f) { rows.push(Ext.apply({ kind: "file" }, f)); });
+        return rows;
+    },
+
+    _fileNameHtml: function (r) {
+        var enc = Ext.util.Format.htmlEncode;
+        if (r.get("kind") !== "folder") return SYNO.SDS.iCloudSync.Drive.fileIcon(r.get("name")) + enc(r.get("name"));
+        var n = this._nodes[r.get("id")] || {};
+        var icon = n.icon ? '<img src="' + SYNO.SDS.iCloudSync.apiUrl("method=drive_icon&account_id=" +
+                encodeURIComponent(this.accountId) + "&key=" + encodeURIComponent(n.icon)) +
+                '" style="width:16px;height:16px;vertical-align:middle;margin-right:4px;border-radius:3px;" />'
+            : SYNO.SDS.iCloudSync.Drive.fileIcon("", true);
+        return icon + enc(r.get("name"));
+    },
+
+    // Double-click on a folder in the file list: show it in the tree too
+    _open: function (id) {
+        var n = this._nodes[id];
+        if (!n) return;
+        if (this._nodes[n.parent]) this._nodes[n.parent].expanded = true;
+        this._select(id);
+        this._render();
+    },
+
+    _filesViewMenu: function (xy) {
+        var self = this, T = SYNO.SDS.iCloudSync._T;
+        if (this._fvMenu) this._fvMenu.destroy();
+        this._fvMenu = new SYNO.ux.Menu({ items: [
+            { text: T("drive:show_subfolders"), checked: this._showFolders,
+              handler: function () {
+                  self._showFolders = !self._showFolders;
+                  try { localStorage.setItem("ics-drive-subfolders", self._showFolders ? "on" : "off"); } catch (e) {}
+                  var n = self._nodes[self._selected];
+                  if (n) self.fileStore.loadData(self._fileRows(self._selected, n.fileCache || []));
+              } }
+        ]});
+        this._fvMenu.showAt(xy);
+    },
+
     _select: function (id) {
         var self = this, node = this._nodes[id], T = SYNO.SDS.iCloudSync._T;
         var view = this.fileGrid.getView();
@@ -4560,7 +4657,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
         // A folder seen before shows at once and refreshes in the background
         if (node.fileCache) {
             note(T("drive:no_files"));
-            this.fileStore.loadData(node.fileCache);
+            this.fileStore.loadData(this._fileRows(id, node.fileCache));
         } else {
             note('<span class="ics-spinner"></span>' + T("drive:loading_files"));
             this.fileStore.loadData([]);
@@ -4570,7 +4667,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
             if (files) node.fileCache = files;
             else if (node.fileCache) return;  // keep showing what we had
             note(T(files ? "drive:no_files" : "drive:load_failed"));
-            self.fileStore.loadData(files || []);
+            self.fileStore.loadData(self._fileRows(id, files || []));
         });
         if (node.children !== null) this._render();
     },
@@ -4597,7 +4694,10 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
 
     _fileMenu: function (xy) {
         var self = this, T = SYNO.SDS.iCloudSync._T;
-        var recs = this.fileGrid.getSelectionModel().getSelections();
+        // File operations only; folders are opened or ticked
+        var recs = this.fileGrid.getSelectionModel().getSelections().filter(function (r) {
+            return r.get("kind") !== "folder";
+        });
         if (!recs.length) return;
         if (this._menu) this._menu.destroy();
         // DSM styles its own menu class; a plain Ext menu renders unstyled
@@ -4617,7 +4717,11 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
               handler: function () { self._trash(recs); } },
             "-",
             { text: T("drive:menu_select_all"),
-              handler: function () { self.fileGrid.getSelectionModel().selectAll(); } }
+              handler: function () {
+                  var sm = self.fileGrid.getSelectionModel();
+                  sm.clearSelections();
+                  self.fileStore.each(function (r, i) { if (r.get("kind") !== "folder") sm.selectRow(i, true); });
+              } }
         ]});
         this._menu.showAt(xy);
     },
@@ -4818,6 +4922,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
             }
         }
         this._render();
+        this.fileGrid.getView().refresh();  // ticks of the subfolders shown there
         this._save();
     },
 
@@ -4904,7 +5009,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
                           : n.icon ? '<img src="' + SYNO.SDS.iCloudSync.apiUrl("method=drive_icon&account_id=" +
                                 encodeURIComponent(this.accountId) + "&key=" + encodeURIComponent(n.icon)) +
                                 '" style="width:16px;height:16px;vertical-align:middle;margin-right:4px;border-radius:3px;" />'
-                          : "📁 ";
+                          : SYNO.SDS.iCloudSync.Drive.fileIcon("", true);
         // Total size of everything below (iCloud lists it with the folder) or
         // the number of files; the root row holds the switch between both
         var T = SYNO.SDS.iCloudSync._T, count;
@@ -4918,9 +5023,11 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
         } else {
             count = n.size ? SYNO.SDS.iCloudSync.Drive.fmtSize(n.size) : "";
         }
-        return '<span style="' + indent + 'font-size: 13px; line-height: 22px;' + (isRoot ? "font-weight:600;" : "") + '">' +
-            arrow + icon + enc(r.get("name")) + '</span><span style="float: right; color: #999; font-size: 12px; line-height: 22px;">' +
-            count + '</span>';
+        // Size first and floated, so a long name is cut off instead of
+        // pushing it onto a second line
+        return '<span style="float: right; color: #999; font-size: 12px; line-height: 22px; padding-left: 8px;">' + count + '</span>' +
+            '<div style="' + indent + 'font-size: 13px; line-height: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;' +
+            (isRoot ? "font-weight:600;" : "") + '">' + arrow + icon + enc(r.get("name")) + '</div>';
     }
 });
 
