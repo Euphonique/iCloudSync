@@ -684,6 +684,9 @@ class _DriveSync:
             m.set("sync_token", new_token)
             if self._two_way():
                 self._local()
+                if self.retry_folders:
+                    # e.g. a replace held back: read those folders again
+                    m.set("retry_folders", json.dumps(sorted(self.retry_folders)))
             return self._finish()
 
         LOGGER.info("iCloud Drive: %s", "full scan" if full else "%d change record(s)" % len(records))
@@ -1180,7 +1183,7 @@ class _DriveSync:
             workers = max(1, min(8, int(self.settings.get("parallel") or PARALLEL_DOWNLOADS)))
         except (TypeError, ValueError):
             workers = PARALLEL_DOWNLOADS
-        with ThreadPoolExecutor(max_workers=workers) as pool:
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="drive-%s" % self.account_id) as pool:
             futures = {pool.submit(work, d): d for d in todo}
             for fut in as_completed(futures):
                 item, parent, name, rel, _row = futures[fut]

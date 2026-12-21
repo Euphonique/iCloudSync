@@ -185,6 +185,11 @@ def _set(account_id, params):
         resolved = _resolve_target_dir(target, account_id)
         if resolved.startswith("__"):
             return _err(402, "The folder %s cannot be used" % target)
+        # The package writes as its own user: only where this DSM user may
+        import users
+        if not users.write_allowed(resolved):
+            return {"success": False, "error": {"code": 403, "no_permission": True,
+                    "message": "You do not have write permission for this folder in DSM"}}
         photo_target = _resolve_target_dir(
             config_manager.get_sync_config(account_id).get("target_dir", ""), account_id)
         if _overlaps(resolved, photo_target):
@@ -204,6 +209,10 @@ def _set(account_id, params):
     from sync_engine import _resolve_target_dir
     old_real = _resolve_target_dir(old["target_dir"], account_id)
     new_real = _resolve_target_dir(target, account_id)
+    if os.path.realpath(old_real) == os.path.realpath(new_real):
+        # The same folder, written differently: nothing to move or reset
+        _save_drive(account_id, settings, old)
+        return _get(account_id)
     m = DriveManifest(account_id)
     try:
         synced = m.stats()["files"]
@@ -593,8 +602,15 @@ def _session_drive(account_id):
 
 
 def _clean_name(name):
-    name = (name or "").replace("/", "_").replace("\\", "_").replace("\x00", "").strip()
+    # Control characters (CR/LF) would break out of the Content-Disposition header
+    name = re.sub(r"[\x00-\x1f\x7f]", "", (name or "").replace("/", "_").replace("\\", "_")).strip()
     return name or "file"
+
+
+def _clean_zone(zone):
+    """The zone goes into the docws URL path: an id, nothing else."""
+    zone = (zone or "").strip()
+    return zone if re.match(r"^[A-Za-z0-9._~-]{1,100}$", zone) else None
 
 
 def stream_file(params):
@@ -602,7 +618,7 @@ def stream_file(params):
     from Apple (no copy on the NAS, so multi-GB files work)."""
     import requests
     account_id = params.getvalue("account_id", "").strip()
-    item = {"docwsid": params.getvalue("id", "").strip(), "zone": params.getvalue("zone", "").strip() or None}
+    item = {"docwsid": params.getvalue("id", "").strip(), "zone": _clean_zone(params.getvalue("zone", ""))}
     name = _clean_name(params.getvalue("name", ""))
     drive = _session_drive(account_id) if item["docwsid"] else None
     if not drive:
@@ -659,7 +675,7 @@ def stream_zip(params):
                 n += 1
             used.add(name)
             try:
-                url, _package = drive.download_url({"docwsid": it["id"], "zone": it.get("zone")})
+                url, _package = drive.download_url({"docwsid": it["id"], "zone": _clean_zone(it.get("zone"))})
                 r = requests.get(url, stream=True, timeout=(15, 120))
                 r.raise_for_status()
                 # The iCloud modification date instead of 1980-01-01

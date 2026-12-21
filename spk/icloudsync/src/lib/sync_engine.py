@@ -1977,7 +1977,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
         _URL_REFRESH_MAX = 3
 
         while pending_tasks and not should_stop(account_id) and not disk_full_abort[0]:
-            pool = ThreadPoolExecutor(max_workers=workers)
+            pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="sync-%s" % account_id)
             conn_retry_tasks = []
             expired_tasks = []
             consecutive_fails = 0
@@ -2210,7 +2210,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                         time.sleep(2 + _retry * 3)
             return None
 
-        fetch_pool = ThreadPoolExecutor(max_workers=1)
+        fetch_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sync-%s" % account_id)
         next_future = fetch_pool.submit(_fetch_with_retry, batch_size, offset, direction)
 
         while not should_stop(account_id) and not disk_full_abort[0]:

@@ -30,6 +30,7 @@ def main():
     if len(sys.argv) < 2:
         sys.exit("usage: drive_runner.py <account_id> [--full]")
     account_id = sys.argv[1]
+    log_utils.set_account(account_id)
     try:
         drive_engine.run_drive(account_id, full="--full" in sys.argv[2:])
     except Exception:

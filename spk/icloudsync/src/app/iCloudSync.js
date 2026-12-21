@@ -236,7 +236,9 @@ SYNO.SDS.iCloudSync.showNotWritable = function (path, data) {
         title: T("settings:path_not_writable_title"),
         msg: data && data.no_acl_fs
             ? T("settings:path_not_writable_no_acl", [enc(path), enc(data.fstype || "?")])
-            : T("settings:path_not_writable_acl", [enc(path)]),
+            : !(SYNO.SDS.iCloudSync._activeAppWin || {}).isAdmin
+                ? T("settings:path_not_writable_ask_admin", [enc(path)])
+                : T("settings:path_not_writable_acl", [enc(path)]),
         level: "error", width: 560, height: 320
     });
 };
@@ -257,7 +259,13 @@ SYNO.SDS.iCloudSync.ensureWritable = function (appWin, path, cb) {
     check(function (data) {
         if (!data) return cb(false);
         if (data.writable) return cb(true);
-        if (!data.share || data.no_acl_fs) {
+        if (data.no_permission) {
+            // The DSM user may not write there themselves
+            SYNO.SDS.iCloudSync._showMsg(SYNO.SDS.iCloudSync._T("settings:path_not_writable_title"),
+                SYNO.SDS.iCloudSync._T("settings:no_permission", [Ext.util.Format.htmlEncode(path)]), "error");
+            return cb(false);
+        }
+        if (!data.share || data.no_acl_fs || !appWin.isAdmin) {
             SYNO.SDS.iCloudSync.showNotWritable(path, data);
             return cb(false);
         }
@@ -574,6 +582,9 @@ Ext.define("SYNO.SDS.iCloudSync.MainWindow", {
                 try {
                     var json = Ext.decode(response.responseText);
                     var errMsg = json.error ? json.error.message : "";
+                    // Backend messages are English; this one the user must understand
+                    if (json.error && json.error.no_permission) errMsg = SYNO.SDS.iCloudSync._T("settings:no_permission_save");
+                    if (json.error && json.error.code === 403 && !json.error.no_permission && /another DSM user/.test(errMsg)) errMsg = SYNO.SDS.iCloudSync._T("settings:foreign_account");
                     if (callback) callback(json.success, json.data || {}, errMsg, json.error || null);
                 } catch (e) {
                     if (callback) callback(false, {}, SYNO.SDS.iCloudSync._T("common:invalid_response"));
@@ -812,6 +823,9 @@ Ext.define("SYNO.SDS.iCloudSync.AccountList", {
         this.appWin.apiRequest("account", { action: "list" }, function (success, data) {
             if (!success || !data || !data.accounts) return;
             self.accounts = data.accounts;
+            // Package-wide settings (log level/retention, clearing logs) are for admins
+            self.appWin.isAdmin = !!data.is_admin;
+            Ext.ComponentMgr.all.each(function (c) { if (c.applyAdmin) c.applyAdmin(self.appWin.isAdmin); });
             self.navStore.loadData(self._rows());
             if (!self._polling) {
                 self._polling = true;
@@ -5747,7 +5761,7 @@ Ext.define("SYNO.SDS.iCloudSync.LogViewer", {
                     text: SYNO.SDS.iCloudSync._T("log:btn_refresh"),
                     handler: function () { self.logStore.reload(); }
                 }),
-                new SYNO.ux.Button({
+                this.clearBtn = new SYNO.ux.Button({
                     text: SYNO.SDS.iCloudSync._T("log:btn_clear"),
                     handler: function () {
                         self.appWin.getMsgBox().confirmDelete(SYNO.SDS.iCloudSync._T("log:confirm_title"), SYNO.SDS.iCloudSync._T("log:confirm_clear"), function (btn) {
@@ -5792,6 +5806,12 @@ Ext.define("SYNO.SDS.iCloudSync.LogViewer", {
                 self.logStore.load({ params: { start: 0, limit: pageSize } });
             }
         });
+        if (this.appWin && this.appWin.isAdmin !== undefined) this.applyAdmin(this.appWin.isAdmin);
+    },
+
+    // Clearing logs, log level and retention apply to the whole package
+    applyAdmin: function (admin) {
+        [this.clearBtn, this.levelCombo, this.retentionCombo].forEach(function (c) { if (c) c.setDisabled(!admin); });
     }
 });
 
@@ -6291,9 +6311,16 @@ Ext.define("SYNO.SDS.iCloudSync.AccountWizard", {
     },
 
     onAuthComplete: function () {
-        var accountId = this.pendingAccountId || this.reAuthAccountId;
+        var accountId = this.pendingAccountId || this.reAuthAccountId, appWin = this.appWin;
         this.accountList.refreshAccounts(accountId);
-        this.appWin.loadStatus();
+        appWin.loadStatus();
+        // A new account starts in the owner's home folder (home/iCloud/…):
+        // make sure the package may write there (admins grant it right away)
+        if (this.pendingAccountId && !this.reAuthAccountId) {
+            appWin.apiRequest("config", { action: "get", account_id: accountId }, function (ok, cfg) {
+                if (ok && cfg && cfg.target_dir) SYNO.SDS.iCloudSync.ensureWritable(appWin, cfg.target_dir);
+            });
+        }
         this.close();
     }
 });

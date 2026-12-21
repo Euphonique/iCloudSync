@@ -56,6 +56,7 @@ def run_account(account_id):
     this wrapper no longer needs to monkey-patch anything. Stale stop
     files from a previous run are cleared by run_sync's clear_stop().
     """
+    log_utils.set_account(account_id)
     LOGGER.info("Starting sync for account %s", account_id)
     try:
         progress = sync_engine.run_sync(account_id)

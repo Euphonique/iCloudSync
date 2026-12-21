@@ -259,9 +259,20 @@ class LocalSync:
             if self.s.stopped():
                 break
             self._upload(fid, name, path, st)
+        # A replace overwrites the iCloud version: only if that is still the
+        # one synced. Changed there meanwhile (after this run's listing),
+        # the next run reads the folder again and keeps both versions.
+        current = self.drive.folders(sorted({row["parent"] for row, _p, _st in ch.modified})) if ch.modified else {}
         for row, path, st in ch.modified:
             if self.s.stopped():
                 break
+            listing = current.get(row["parent"])
+            item = next((it for it in (listing or {}).get("items", []) if it.get("docwsid") == row["docwsid"]), None)
+            if item is None or content_tag(item.get("etag")) != content_tag(row["etag"]):
+                LOGGER.info("Not replaced in iCloud (changed or moved there meanwhile, compared next run): %s",
+                            os.path.relpath(path, self.target))
+                self.s.retry_folders.add(row["parent"])
+                continue
             self._upload(row["parent"], row["name"], path, st, doc_id=row["docwsid"])
         self._refresh_rows()
         self.m.set("local_skip", json.dumps(self.skip) if self.skip else None)
@@ -319,6 +330,25 @@ class LocalSync:
             LOGGER.warning("iCloud Drive: target folder is empty or missing — nothing is deleted in iCloud")
             return
         folders = self.m.all_folders()
+        # "iCloud Drive/" or an "Apps/<app>/" folder missing as a whole was
+        # renamed, moved away or is on a volume in trouble — never read that
+        # as "everything in it was deleted"
+        from drive_engine import APPS_DIR, _DriveSync as _DS
+        path_of = _DS._path_fn(folders)
+
+        def top_there(fid):
+            rel = path_of(fid) or ""
+            top = "/".join(rel.split("/")[:2]) if rel.startswith(APPS_DIR + "/") else rel.split("/")[0]
+            return bool(top) and os.path.isdir(os.path.join(self.target, top))
+        missing = {r["parent"] for r in files} | set(dirs)
+        missing = {f for f in missing if not top_there(f)}
+        if missing:
+            LOGGER.warning("iCloud Drive: a top folder on the NAS is missing — what was in it is not "
+                           "deleted in iCloud")
+            files = [r for r in files if r["parent"] not in missing]
+            dirs = [f for f in dirs if f not in missing]
+            if not files and not dirs:
+                return
         count = len(files) + sum(len(self.m.files_in(sub)) for f in dirs
                                  for sub in _DriveSync._subtree(folders, f))
         total = self.m.stats()["files"]

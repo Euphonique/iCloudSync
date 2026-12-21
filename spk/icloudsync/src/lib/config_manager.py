@@ -172,13 +172,25 @@ def new_account_id():
     return str(uuid.uuid4())[:8]
 
 
-def add_account(apple_id, account_id=None):
+def home_dir(user):
+    """A DSM user's home folder (/volumeX/homes/<user>), "" if there is
+    none (user home service off)."""
+    import glob as _glob
+    for path in sorted(_glob.glob("/volume*/homes/%s" % _glob.escape(user or ""))):
+        if user and os.path.isdir(path):
+            return path
+    return ""
+
+
+def add_account(apple_id, account_id=None, owner=""):
     account_id = account_id or new_account_id()
     with _locked(CONFIG_FILE + ".lock"):
         config = load_config()
         account = {
             "id": account_id,
             "apple_id": apple_id,
+            # the DSM user who added it — the only one who sees it (users.py)
+            "owner": owner,
             "status": "pending_2fa",
             "photo_count": 0,
             "added": None,
@@ -189,6 +201,19 @@ def add_account(apple_id, account_id=None):
     # Create per-account directory for session data
     account_dir = os.path.join(ACCOUNTS_DIR, account_id)
     os.makedirs(account_dir, exist_ok=True)
+
+    # Private by default: the owner's home folder ("home/iCloud/Photos" and
+    # "home/iCloud/Drive" in File Station). Any other folder can be chosen.
+    home = home_dir(owner)
+    if home:
+        save_sync_config(account_id, {"target_dir": os.path.join(home, "iCloud", "Photos")})
+        save_drive_settings(account_id, dict(drive_defaults(), target_dir=os.path.join(home, "iCloud", "Drive")))
+    elif owner:
+        import users
+        if not users.is_admin(owner):
+            # No home folder (user home service off): not the shared photo
+            # folder others may read — the user picks a folder of their own
+            save_sync_config(account_id, {"target_dir": ""})
 
     return account
 

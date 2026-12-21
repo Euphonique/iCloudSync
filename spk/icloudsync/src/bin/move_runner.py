@@ -34,6 +34,7 @@ def main():
         LOGGER.error("Usage: move_runner.py <account_id> <old_b64> <new_b64>")
         sys.exit(1)
     account_id = sys.argv[1]
+    log_utils.set_account(account_id)
     try:
         old_dir = base64.b64decode(sys.argv[2]).decode("utf-8")
         new_dir = base64.b64decode(sys.argv[3]).decode("utf-8")

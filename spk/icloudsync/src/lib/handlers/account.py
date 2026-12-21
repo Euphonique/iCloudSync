@@ -31,7 +31,10 @@ def handle(params):
 
 
 def _list_accounts():
-    accounts = config_manager.get_accounts()
+    import users
+    user = users.current()
+    # Only the requesting DSM user's own accounts
+    accounts = users.accounts_of(user)
     safe_accounts = []
     for acc in accounts:
         safe_accounts.append({
@@ -41,7 +44,7 @@ def _list_accounts():
             "photo_count": acc.get("photo_count", 0),
             "services": _services(acc),
         })
-    return {"success": True, "data": {"accounts": safe_accounts}}
+    return {"success": True, "data": {"accounts": safe_accounts, "is_admin": users.is_admin(user)}}
 
 
 def _get_account(params):

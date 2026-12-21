@@ -118,9 +118,13 @@ def _login(params):
             "error": {"code": 201, "message": "Invalid Apple ID"}
         }
 
-    # Find existing account by apple_id; only create after credentials validate
+    # Find this user's existing account by apple_id; only create after
+    # credentials validate. Another DSM user's account with the same Apple
+    # ID stays theirs — this user gets an account of their own.
+    import users
+    user = users.current()
     account = None
-    for acc in config_manager.get_accounts():
+    for acc in users.accounts_of(user):
         if acc["apple_id"] == apple_id:
             account = acc
             break
@@ -147,7 +151,7 @@ def _login(params):
         }
 
     if not account:
-        account = config_manager.add_account(apple_id, account_id)
+        account = config_manager.add_account(apple_id, account_id, owner=user)
 
     if result.get("requires_2fa"):
         config_manager.update_account(account["id"], {"status": "pending_2fa"})

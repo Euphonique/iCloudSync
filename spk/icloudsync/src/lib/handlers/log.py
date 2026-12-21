@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 import config_manager
 import log_utils
+import users
 
 
 def handle(params):
@@ -25,6 +26,12 @@ def handle(params):
 
     if action == "list":
         return _list_logs(params)
+    # The log files and their settings are the whole package's: changing
+    # them is for administrators (every user only reads their own lines)
+    if action in ("clear", "set_level", "set_retention", "trim"):
+        import users
+        if not users.is_admin(users.current()):
+            return {"success": False, "error": {"code": 403, "message": "Only administrators can change this"}}
     if action == "clear":
         return _clear_logs(params)
     if action == "get_level":
@@ -79,13 +86,14 @@ def _parse_log_lines(log_dir):
                     timestamp = ""
                     message = line
                     module = ""
+                    account = ""
 
                     # Parse: "2026-04-11 19:50:40 [INFO] module: message"
                     m = re.match(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})\s+\[(\w+)\]\s+(\S+):\s*(.*)", line)
                     if m:
                         timestamp = m.group(1)
                         level = m.group(2).lower()
-                        module = m.group(3)
+                        module, _, account = m.group(3).partition("@")
                         message = m.group(4)
                     else:
                         m2 = re.match(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})\s+(.*)", line)
@@ -105,6 +113,7 @@ def _parse_log_lines(log_dir):
                         "level": level,
                         "timestamp": timestamp,
                         "area": _area(module),
+                        "account": account,
                         "message": log_utils.redact(message)
                     })
         except Exception:
@@ -139,6 +148,12 @@ def _list_logs(params):
             r for r in all_records
             if _LEVEL_RANK.get(r.get("level", "info"), 1) >= threshold
         ]
+
+    # Every DSM user sees the lines of their own accounts; administrators
+    # also those that belong to no account (scheduler, startup)
+    own, untagged = log_utils.readable_by(users.current())
+    all_records = [r for r in all_records
+                   if (r.get("account") in own if r.get("account") else untagged)]
 
     area = params.getvalue("area", "").strip()
     if area in ("drive", "photos"):

@@ -52,6 +52,14 @@ def _start(params):
     new_dir = params.getvalue("new_dir", "").strip()
     if not account_id or not old_dir or not new_dir:
         return {"success": False, "error": {"code": 301, "message": "account_id/old_dir/new_dir required"}}
+    # The destination is the target folder saved for the account (checked
+    # against the user's DSM permissions when it was saved), never a path
+    # from the request
+    import users
+    new_dir = config_manager.get_sync_config(account_id).get("target_dir") or ""
+    if not new_dir or not users.write_allowed(new_dir) or not users.write_allowed(old_dir):
+        return {"success": False, "error": {"code": 403, "no_permission": True,
+                "message": "You do not have write permission for this folder in DSM"}}
 
     sp = SyncProgress.load(account_id)
     if sp.status in ("syncing", "starting"):

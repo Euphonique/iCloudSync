@@ -1,5 +1,6 @@
 """
-Notify Handler — email / webhook notification settings (global, all accounts).
+Notify Handler — email / webhook notification settings of the requesting
+DSM user (each user has their own; they cover that user's accounts).
 
 Actions:
   get   — Current settings (the SMTP password is never returned)
@@ -34,7 +35,8 @@ def _public(settings):
 
 
 def _get(params):
-    return {"success": True, "data": _public(notifier.load_settings())}
+    import users
+    return {"success": True, "data": _public(notifier.load_settings(users.current()))}
 
 
 def _parse(params):
@@ -46,7 +48,8 @@ def _parse(params):
     email_in = data.get("email") or {}
     webhook_in = data.get("webhook") or {}
 
-    current = notifier.load_settings()
+    import users
+    current = notifier.load_settings(users.current())
     email = current["email"]
     webhook = current["webhook"]
     saved_host = email.get("host")
@@ -96,9 +99,8 @@ def _set(params):
     if new_password:
         settings["email"]["password_enc"] = config_manager.encrypt_secret(
             notifier.SMTP_SECRET_LABEL, new_password)
-    cfg = config_manager.load_config()
-    cfg["notifications"] = settings
-    config_manager.save_config(cfg)
+    import users
+    notifier.save_settings(users.current(), settings)
     return {"success": True, "data": _public(settings)}
 
 

@@ -71,15 +71,39 @@ DEFAULT_SETTINGS = {
 
 # --- Settings -------------------------------------------------------------
 
-def load_settings():
-    """Notification settings from config.json merged over the defaults."""
-    stored = (config_manager.load_config() or {}).get("notifications") or {}
+def load_settings(user):
+    """A DSM user's notification settings (config.json "user_notifications")
+    merged over the defaults. Every user has their own."""
+    cfg = config_manager.load_config() or {}
+    stored = (cfg.get("user_notifications") or {}).get(user) or {}
+    if not stored and cfg.get("notifications") and _admin(user):
+        # Settings from before they were per user: the first administrator
+        # who looks takes them over
+        stored = cfg["notifications"]
+        save_settings(user, stored, drop_legacy=True)
     settings = {}
     for channel, defaults in DEFAULT_SETTINGS.items():
         merged = dict(defaults)
         merged.update(stored.get(channel) or {})
         settings[channel] = merged
     return settings
+
+
+def save_settings(user, settings, drop_legacy=False):
+    cfg = config_manager.load_config()
+    cfg.setdefault("user_notifications", {})[user] = settings
+    if drop_legacy:
+        cfg.pop("notifications", None)
+    config_manager.save_config(cfg)
+
+
+def _admin(user):
+    import users
+    return users.is_admin(user)
+
+
+def _owner(account_id):
+    return (config_manager.get_account(account_id) or {}).get("owner") or ""
 
 
 def smtp_password(email_cfg):
@@ -147,13 +171,14 @@ def render(title_key, msg_key, args=None):
 
 # --- Channels -------------------------------------------------------------
 
-def _send_desktop(title_key, msg_key, args):
+def _send_desktop(title_key, msg_key, args, user=""):
     if not os.path.exists(NOTIFY_BIN):
         LOGGER.warning("synodsmnotify not found at %s; skipping notification", NOTIFY_BIN)
         return False
     cmd = [
         NOTIFY_BIN, "-c", APP_CLASS,
-        "@administrators",
+        # the account's owner; administrators only for an account without one
+        user or "@administrators",
         APP_CLASS + ":notification:" + title_key,
         APP_CLASS + ":notification:" + msg_key,
     ]
@@ -230,9 +255,9 @@ def send_webhook(webhook_cfg, title, message, event="", apple_id=""):
         raise RuntimeError("HTTP %d: %s" % (resp.status_code, resp.text[:200]))
 
 
-def _send_external(kind, title_key, msg_key, args, apple_id):
+def _send_external(kind, title_key, msg_key, args, apple_id, user):
     """Email / webhook delivery; failures are logged, never raised."""
-    settings = load_settings()
+    settings = load_settings(user)
     if not (settings["email"]["enabled"] or settings["webhook"]["enabled"]):
         return
     title, message = render(title_key, msg_key, args)
@@ -276,8 +301,9 @@ def notify(account_id, kind, title_key, msg_key, args=None, throttle_hours=24,
         pass
 
     try:
-        _send_desktop(title_key, msg_key, args)
-        _send_external(kind, title_key, msg_key, args, apple_id)
+        user = _owner(account_id)
+        _send_desktop(title_key, msg_key, args, user)
+        _send_external(kind, title_key, msg_key, args, apple_id, user)
         with open(marker, "w") as f:
             f.write(str(int(time.time())))
         LOGGER.info("Sent notification (%s) for account %s", kind, account_id)

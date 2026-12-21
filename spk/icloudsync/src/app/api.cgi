@@ -306,7 +306,7 @@ def _log_sanitizer():
     return sanitize
 
 
-def _build_diagnostics(sanitize):
+def _build_diagnostics(sanitize, own):
     """Build a diagnostics report with per-account state for support.
 
     Includes sync_progress.json, manifest DB stats, sync config excerpt,
@@ -326,14 +326,14 @@ def _build_diagnostics(sanitize):
         lines.append("--- Global config ---")
         lines.append("log_level: %s" % cfg.get("log_level", "INFO"))
         lines.append("log_retention_days: %s" % cfg.get("log_retention_days", 7))
-        lines.append("accounts: %d" % len(cfg.get("accounts") or []))
+        lines.append("accounts: %d" % len(own))
         lines.append("")
     except Exception as e:
         lines.append("Global config error: %s" % e)
         lines.append("")
 
     # Per-account diagnostics
-    accounts = config_manager.get_accounts()
+    accounts = [a for a in config_manager.get_accounts() if a.get("id") in own]
     for i, acc in enumerate(accounts, 1):
         acc_id = acc.get("id", "")
         lines.append("=" * 50)
@@ -495,10 +495,15 @@ def export_logs_zip():
     pkg_dir = "/var/packages/iCloudSync"
     sanitize = _log_sanitizer()
 
+    import log_utils
+    import users
+    # Only the lines of the requesting user's own accounts
+    own, untagged = log_utils.readable_by(users.current())
+
     def _sanitize_and_add(zf, src_path, arcname):
         try:
             with open(src_path, "r", errors="replace") as f:
-                content = sanitize(f.read())
+                content = sanitize(log_utils.filter_text(f.read(), own, untagged))
         except OSError:
             return
         zf.writestr(arcname, content)
@@ -572,7 +577,7 @@ def export_logs_zip():
         # excerpt, and file timestamps — enough to debug issues even when
         # the logs are empty (e.g. after log rotation).
         try:
-            diag = _build_diagnostics(sanitize)
+            diag = _build_diagnostics(sanitize, own)
             zf.writestr("diagnostics.txt", diag)
         except Exception:
             pass
@@ -660,11 +665,34 @@ def _deny():
     print(body)
 
 
-def drive_icon():
+def _forbidden():
+    body = json.dumps({"success": False, "error": {
+        "code": 403, "message": "This iCloud account belongs to another DSM user."}})
+    print("Status: 403 Forbidden")
+    print("Content-Type: application/json")
+    print("Content-Length: %d" % len(body))
+    print()
+    print(body)
+
+
+def _foreign_account(params, user):
+    """True if the request names an account that is not this user's: every
+    account belongs to the DSM user who added it, administrators included."""
+    import users
+    account_id = (params.getvalue("account_id", "") or "").strip()
+    if not account_id:
+        return False
+    if users.owns(user, account_id):
+        return False
+    # Accounts from before owners existed are assigned on first look
+    users.accounts_of(user)
+    return not users.owns(user, account_id)
+
+
+def drive_icon(params):
     """Serve an app folder icon cached by the drive handler's list action."""
     import config_manager
     from handlers import drive as drive_handler
-    params = cgi.FieldStorage()
     account_id = params.getvalue("account_id", "").strip()
     key = params.getvalue("key", "").strip()
     path = None
@@ -712,13 +740,15 @@ def main():
     if method == "log_export":
         export_logs_zip()
         return
-    if method == "drive_icon":
-        drive_icon()
-        return
-    if method in ("drive_file", "drive_zip"):
+    if method in ("drive_icon", "drive_file", "drive_zip"):
         from handlers import drive as drive_handler
         params = cgi.FieldStorage()
-        if method == "drive_file":
+        if _foreign_account(params, user):
+            _forbidden()
+            return
+        if method == "drive_icon":
+            drive_icon(params)
+        elif method == "drive_file":
             drive_handler.stream_file(params)
         elif os.environ.get("REQUEST_METHOD", "GET").upper() == "POST":
             drive_handler.stream_zip(params)
@@ -733,6 +763,15 @@ def main():
         method = params.getvalue("method", "") or ""
 
     handler = HANDLERS.get(method)
+
+    if _foreign_account(params, user):
+        respond(False, error={"code": 403, "message": "This iCloud account belongs to another DSM user."})
+        return
+    # Lines this request logs belong to the account it is about
+    account_id = (params.getvalue("account_id", "") or "").strip()
+    if account_id:
+        import log_utils
+        log_utils.set_account(account_id)
 
     if not handler:
         respond(False, error={"code": 100, "message": "Unknown method: %s" % method})

@@ -89,7 +89,8 @@ def handle(params):
     action = params.getvalue("action", "get")
 
     if action == "get":
-        accounts = config_manager.get_accounts()
+        import users
+        accounts = users.accounts_of(users.current())
         services = _services(accounts)
         syncing = any(s.get("state") == "syncing" for v in services.values() for s in v.values())
         return {

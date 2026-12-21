@@ -87,6 +87,12 @@ def _validate_path(params):
 
     from sync_engine import _writable, _get_mount_info
 
+    # The package writes as its own user: the folder must be one the
+    # requesting DSM user may write to themselves
+    import users
+    if users.write_allowed(resolved) is False:
+        return {"success": True, "data": {"writable": False, "no_permission": True, "share": ""}}
+
     writable = _writable(resolved)
     if not writable:
         _grant_share_access(resolved)
@@ -289,6 +295,11 @@ def _set_config(params):
         # Only validate when the target actually changes. The UI sends the
         # full config on every save, so re-validating an unchanged (possibly
         # stale) path would block all other settings changes (see #67).
+        if resolved != current.get("target_dir"):
+            import users
+            if not users.write_allowed(resolved):
+                return {"success": False, "error": {"code": 403, "no_permission": True,
+                "message": "You do not have write permission for this folder in DSM"}}
         if resolved != current.get("target_dir") and resolved.startswith("/volume"):
             from sync_engine import _volume_exists
             vol_mount = "/" + resolved.split("/")[1]

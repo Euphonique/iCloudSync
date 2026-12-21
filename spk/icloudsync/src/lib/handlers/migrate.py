@@ -75,11 +75,23 @@ def _old_running():
     return False
 
 
+def _mine(acc, user):
+    """An old account is offered to the DSM user saved with it; one without
+    that information only to administrators."""
+    import users
+    who = acc.get("dsm_user") or ""
+    return who == user if who else users.is_admin(user)
+
+
 def _check():
+    import users
+    user = users.current()
     old = _old_config()
+    taken = {a["id"] for a in config_manager.get_accounts()}
     accounts = [{"id": a.get("id"), "apple_id": a.get("apple_id")}
-                for a in (old or {}).get("accounts", []) if a.get("id") and a.get("apple_id")]
-    available = bool(accounts) and not config_manager.get_accounts()
+                for a in (old or {}).get("accounts", [])
+                if a.get("id") and a.get("apple_id") and a["id"] not in taken and _mine(a, user)]
+    available = bool(accounts) and not users.accounts_of(user)
     return {"available": available,
             "running": _old_running() if available else False,
             "accounts": accounts if available else []}
@@ -102,7 +114,10 @@ def _copy_db(src_dir, dst_dir):
 
 
 def _run():
+    import users
+    user = users.current()
     info = _check()
+    offered = {a["id"] for a in info["accounts"]}
     if not info["available"]:
         return {"success": False, "error": {"code": 402, "message": "Nothing to import"}}
     if _old_running():
@@ -112,14 +127,14 @@ def _run():
     imported = []
     for acc in old["accounts"]:
         aid, apple_id = acc.get("id"), acc.get("apple_id")
-        if not aid or not apple_id:
+        if not aid or not apple_id or aid not in offered:
             continue
         try:
             config_manager._check_account_id(aid)
         except Exception:
             continue
         src = os.path.join(OLD_VAR, "accounts", aid)
-        config_manager.add_account(apple_id, account_id=aid)
+        config_manager.add_account(apple_id, account_id=aid, owner=user)
         # The session stays behind: one sign-in is needed
         config_manager.update_account(aid, {
             "status": "re_auth_needed",
@@ -139,9 +154,14 @@ def _run():
         imported.append({"id": aid, "apple_id": apple_id})
 
     cfg = config_manager.load_config()
-    for key in ("notifications", "log_level", "log_retention_days"):
-        if key in old and key not in cfg:
-            cfg[key] = old[key]
+    # The old notification settings were the whole package's: they become
+    # this user's. Log settings stay a matter for administrators.
+    if old.get("notifications") and user not in (cfg.get("user_notifications") or {}):
+        cfg.setdefault("user_notifications", {})[user] = old["notifications"]
+    if users.is_admin(user):
+        for key in ("log_level", "log_retention_days"):
+            if key in old and key not in cfg:
+                cfg[key] = old[key]
     config_manager.save_config(cfg)
     with open(os.path.join(config_manager.PKG_VAR, MARKER), "w") as f:
         f.write(str(int(time.time())))
