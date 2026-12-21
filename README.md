@@ -1,4 +1,4 @@
-# A little christmas present for all of you. 🎄🎁
+# A little christmas present for all of you. 🎄🎁♥️
 iCloud Sync is the successor of [iCloud Photo Sync](https://github.com/Euphonique/iCloudPhotoSync). Coming from there? See [Moving from iCloud Photo Sync](#moving-from-icloud-photo-sync).
 
 # Synology iCloud Sync
@@ -8,10 +8,6 @@ Runs as a proper DSM app with its own tile, settings UI, scheduler daemon, and D
 Built with the [SynoCommunity/spksrc](https://github.com/SynoCommunity/spksrc) cross-compilation framework.
 
 <img width="1930" height="1006" alt="preview" src="https://github.com/user-attachments/assets/902c71a5-9366-49f4-99bb-5a91477d3e9d" />
-
-## A little christmas present for all of you. 🎄🎁
-
-iCloud Sync is the successor of [iCloud Photo Sync](https://github.com/Euphonique/iCloudPhotoSync). Coming from there? See [Moving from iCloud Photo Sync](#moving-from-icloud-photo-sync).
 
 ## Features
 
