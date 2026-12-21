@@ -4279,6 +4279,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
             else if (action === "full") self.start(true);
             else if (action === "stop") self.stop();
             else if (action === "confirm") self.confirmDeletes();
+            else if (action === "release") self.releaseHold();
             else if (action === "space") self.confirmSpace();
             else if (action === "grant" && self._notWritable) {
                 // Grants iCloudSync access (admins) or explains the way; the
@@ -4332,18 +4333,45 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
         this.appWin.apiRequest("drive", { action: "stop", account_id: this.accountId }, function () { self.refresh(); });
     },
 
+    // "Delete anyway" when only deletions wait, otherwise "Sync anyway"
+    _confirmLabel: function () {
+        var T = SYNO.SDS.iCloudSync._T;
+        return (this._pendingChanges || this._pendingLocalChanges) ? T("drive:btn_confirm_changes") : T("drive:btn_confirm_deletes");
+    },
+
+    // After a stop for files that look encrypted: only once the user has
+    // checked them (they are then let through once)
+    releaseHold: function () {
+        var self = this, T = SYNO.SDS.iCloudSync._T;
+        SYNO.SDS.iCloudSync._showDialog({
+            title: T("drive:ransom_title"), msg: T("drive:confirm_release"),
+            level: "warning", width: 560, height: 320,
+            buttons: [
+                { text: T("common:cancel"), choice: "cancel" },
+                { text: T("drive:btn_release"), primary: true, danger: true, choice: "ok" }
+            ],
+            onClick: function (choice) {
+                if (choice !== "ok") return;
+                self.appWin.apiRequest("drive", { action: "release_hold", account_id: self.accountId },
+                    function () { self.refresh(); });
+            }
+        });
+    },
+
     confirmDeletes: function () {
         var self = this, T = SYNO.SDS.iCloudSync._T;
         SYNO.SDS.iCloudSync._showDialog({
             title: T("drive:confirm_deletes_title"),
             // One confirmation releases both directions
             msg: [this._pending ? T("drive:confirm_deletes", [this._pending]) : "",
-                  this._pendingLocal ? T("drive:confirm_local_deletes", [this._pendingLocal]) : ""]
+                  this._pendingLocal ? T("drive:confirm_local_deletes", [this._pendingLocal]) : "",
+                  this._pendingChanges ? T("drive:confirm_changes", [this._pendingChanges]) : "",
+                  this._pendingLocalChanges ? T("drive:confirm_local_changes", [this._pendingLocalChanges]) : ""]
                 .filter(Boolean).join("<br><br>"),
-            level: "warning", width: 520, height: 260,
+            level: "warning", width: 540, height: 300,
             buttons: [
                 { text: T("common:cancel"), choice: "cancel" },
-                { text: T("drive:btn_confirm_deletes"), primary: true, danger: true, choice: "ok" }
+                { text: this._confirmLabel(), primary: true, danger: true, choice: "ok" }
             ],
             onClick: function (choice) {
                 if (choice !== "ok") return;
@@ -4387,9 +4415,18 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
         var icon, title, sub = [], btns = [], bar = "";
         this._pending = st.pending_deletes || p.pending_deletes || 0;
         this._pendingLocal = st.pending_local_deletes || p.pending_local_deletes || 0;
+        this._pendingChanges = st.pending_changes || p.pending_changes || 0;
+        this._pendingLocalChanges = st.pending_local_changes || p.pending_local_changes || 0;
+        var hold = st.ransom_hold;
         this._space = st.space_short || null;
 
-        if (!s.target_dir) {
+        if (hold && !running) {
+            // Stopped for files that look encrypted: nothing syncs until checked
+            icon = "ics-icon-err"; title = T("drive:ransom_title");
+            sub.push('<span style="color:#d0021b;">' + T(hold.direction === "nas" ? "drive:ransom_text_nas" : "drive:ransom_text_icloud") + "</span>");
+            sub.push(enc((hold.files || []).slice(0, 5).join(", ")) + ((hold.files || []).length > 5 ? " \u2026" : ""));
+            btns.push(this._btn("release", T("drive:btn_release"), "ics-btn-red"));
+        } else if (!s.target_dir) {
             icon = "ics-icon-idle"; title = T("drive:status_never");
             sub.push(T("drive:status_no_target"));
         } else if (running) {
@@ -4423,7 +4460,8 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
             sub.push(enc(SYNO.SDS.iCloudSync.errText(p.error_key, p.error_args, p.error)));
             if (this._notWritable) btns.push(this._btn("grant", T("drive:btn_grant"), "ics-btn-blue"));
         } else if (p.finished_at) {
-            icon = (p.failed || this._pending || this._pendingLocal || this._space) ? "ics-icon-warn" : "ics-icon-ok";
+            icon = (p.failed || this._pending || this._pendingLocal || this._pendingChanges || this._pendingLocalChanges || this._space)
+                ? "ics-icon-warn" : "ics-icon-ok";
             title = this._space ? T("drive:space_title") : T("overview:status_uptodate");
             sub.push(T("overview:status_connected"));
         } else {
@@ -4440,14 +4478,22 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
         if (this._pendingLocal) {
             sub.push('<span style="color:#b8860b;">' + T("drive:pending_local_deletes", [this._pendingLocal]) + "</span>");
         }
+        if (this._pendingChanges) {
+            sub.push('<span style="color:#b8860b;">' + T("drive:pending_changes", [this._pendingChanges]) + "</span>");
+        }
+        if (this._pendingLocalChanges) {
+            sub.push('<span style="color:#b8860b;">' + T("drive:pending_local_changes", [this._pendingLocalChanges]) + "</span>");
+        }
         if (this._space) {
             sub.push('<span style="color:#d0021b;">' + T("drive:space_short",
                 [D.fmtSize(this._space.need), D.fmtSize(this._space.free)]) + "</span>");
         }
-        if (!running) {
+        if (!running && !hold) {
             btns.push(this._btn("start", T("overview:btn_sync_now"), "ics-btn-blue", !ready));
             btns.push(this._btn("full", T("drive:btn_full"), "", !ready));
-            if (this._pending || this._pendingLocal) btns.push(this._btn("confirm", T("drive:btn_confirm_deletes"), "ics-btn-red"));
+            if (this._pending || this._pendingLocal || this._pendingChanges || this._pendingLocalChanges) {
+                btns.push(this._btn("confirm", this._confirmLabel(), "ics-btn-red"));
+            }
             if (this._space) {
                 btns.push(this._btn("folders", T("drive:btn_space_folders"), ""));
                 btns.push(this._btn("space", T("drive:btn_space_continue"), "ics-btn-red"));
@@ -5299,7 +5345,9 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
                     // Stage 3: off unless switched on here, only in two-way mode
                     { xtype: "syno_checkbox", fieldLabel: " ", labelSeparator: "", name: "drive_local_delete",
                       boxLabel: T("drive:checkbox_local_delete"), disabled: true,
-                      listeners: { check: function (cb, on) { if (on) self._confirmLocalDelete(cb); } } }
+                      listeners: { check: function (cb, on) { if (on) self._confirmLocalDelete(cb); } } },
+                    { xtype: "syno_checkbox", fieldLabel: " ", labelSeparator: "", name: "drive_keep_versions",
+                      boxLabel: T("drive:checkbox_keep_versions"), disabled: true, checked: true }
                 ]},
                 { xtype: "syno_fieldset", title: T("settings:section_maintenance"), items: [
                     { xtype: "container", layout: "hbox", style: "margin: 4px 0;", items: [
@@ -5391,6 +5439,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
                 self._savedMode = s.mode || "download";
                 self._applying = true;
                 self._field("drive_local_delete").setValue(s.local_delete === "trash");
+                self._field("drive_keep_versions").setValue(s.keep_versions !== false);
                 self._applying = false;
                 self._modeUi(s.mode || "download");
             }
@@ -5399,8 +5448,9 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
 
     // Deleting in iCloud only makes sense when NAS changes go to iCloud
     _modeUi: function (mode) {
-        var cb = this._field("drive_local_delete");
+        var cb = this._field("drive_local_delete"), kv = this._field("drive_keep_versions");
         if (cb) cb.setDisabled(mode !== "two_way");
+        if (kv) kv.setDisabled(mode !== "two_way");
     },
 
     // The one step that removes files from iCloud: confirm when switched on
@@ -5425,7 +5475,8 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
             ? { target_dir: this.targetField.getValue(), remote_delete: this._field("drive_remote_delete").getValue() }
             : { poll_minutes: this._field("drive_poll").getValue(), parallel: this._field("drive_parallel").getValue(),
                 mode: this._field("drive_mode").getValue(),
-                local_delete: this._field("drive_local_delete").getValue() ? "trash" : "off" };
+                local_delete: this._field("drive_local_delete").getValue() ? "trash" : "off",
+                keep_versions: !!this._field("drive_keep_versions").getValue() };
         // From here on the app writes to iCloud Drive: confirm once
         if (values.mode === "two_way" && this._savedMode !== "two_way" && confirmed !== true) {
             SYNO.SDS.iCloudSync._showDialog({

@@ -534,7 +534,10 @@ def drive_defaults():
             "remote_delete": "trash",
             "poll_minutes": 5,
             # files downloaded at the same time (1, 2, 4, 6, 8)
-            "parallel": 4}
+            "parallel": 4,
+            # two-way: a file replaced in iCloud keeps its previous version in
+            # "Recently Deleted" (protection against e.g. ransomware on the NAS)
+            "keep_versions": True}
 
 
 def get_drive_settings(account_id):

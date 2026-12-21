@@ -65,7 +65,7 @@ def handle(params):
         # Sync options only: the target folder and the selection stay
         defaults = config_manager.drive_defaults()
         settings = config_manager.get_drive_settings(account_id)
-        for k in ("mode", "local_delete", "remote_delete", "poll_minutes", "parallel"):
+        for k in ("mode", "local_delete", "remote_delete", "poll_minutes", "parallel", "keep_versions"):
             settings[k] = defaults[k]
         config_manager.save_drive_settings(account_id, settings)
         return _get(account_id)
@@ -93,7 +93,22 @@ def handle(params):
         try:
             m.set("allow_deletes", 1)
             m.set("allow_local_deletes", 1)
+            # the brake for mass changes is released the same way
+            m.set("allow_changes", 1)
+            m.set("allow_local_changes", 1)
             m.set("needs_full", 1)
+        finally:
+            m.close()
+        return _start(account_id, account, True)
+    if action == "release_hold":
+        # The user checked the files flagged as encrypted: sync again, and
+        # let those through once (drive_guard)
+        m = DriveManifest(account_id)
+        try:
+            m.set("ransom_hold", None)
+            m.set("allow_suspicious", 1)
+            m.set("needs_full", 1)
+            m.set("local_skip", None)
         finally:
             m.close()
         return _start(account_id, account, True)
@@ -115,6 +130,12 @@ def _get(account_id):
         stats["last_run"] = int(float(m.get("last_run", 0) or 0))
         stats["pending_deletes"] = int(m.get("pending_deletes", 0) or 0)
         stats["pending_local_deletes"] = int(m.get("pending_local_deletes", 0) or 0)
+        stats["pending_changes"] = int(m.get("pending_changes", 0) or 0)
+        stats["pending_local_changes"] = int(m.get("pending_local_changes", 0) or 0)
+        try:
+            stats["ransom_hold"] = json.loads(m.get("ransom_hold") or "null")
+        except ValueError:
+            stats["ransom_hold"] = None
         try:
             stats["space_short"] = json.loads(m.get("space_short") or "null")
         except ValueError:
@@ -161,6 +182,8 @@ def _set(account_id, params):
         settings["remote_delete"] = data["remote_delete"]
     if "root" in data:
         settings["root"] = bool(data["root"])
+    if "keep_versions" in data:
+        settings["keep_versions"] = bool(data["keep_versions"])
     if data.get("parallel") in (1, 2, 4, 6, 8):
         settings["parallel"] = data["parallel"]
     if isinstance(data.get("marks"), dict):

@@ -41,6 +41,9 @@ _CATALOG = [
     ("immich_failed_files", r"(\d+) file\(s\) could not be uploaded to Immich"),
     ("immich_scan_failed", r"Immich library scan failed: (.+)"),
     ("local_deletions_held_back", r"(\d+) deletions on the NAS held back"),
+    ("changes_held_back", r"(\d+) changes from iCloud held back"),
+    ("local_changes_held_back", r"(\d+) changes on the NAS held back"),
+    ("ransom_hold", r"Possible ransomware: files that look encrypted were found \((NAS|iCloud)\)\..*"),
     ("deletions_held_back", r"(\d+) deletions held back"),
     # API answers
     ("login_rate", r"Too many login attempts, please wait a minute"),

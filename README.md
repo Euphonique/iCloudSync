@@ -66,6 +66,13 @@ Start the first sync with *Sync now* on the **Status** tab. After that, iCloud S
 - *Deleted on the NAS* — not passed on by default. In *Both ways* mode you can switch on *Also delete files in iCloud that were deleted on the NAS* in the settings; the files then go to *Recently Deleted* in iCloud, where they can be restored for 30 days. A file is only deleted in iCloud if its iCloud version is still the one that was synced.
 - **Emergency brake** — if a single run would delete more than 50 files and more than 10 % of everything synced, nothing is deleted. You get a notification and can confirm the deletions in the app with *Delete anyway* — or find out what went wrong first.
 
+**Ransomware protection** — so that files encrypted on one side never replace the good copies on the other:
+
+- *Content check* — before a file goes to iCloud or onto the NAS, iCloud Sync checks that its content still matches its type (a `.jpg` must start like a JPEG, a `.docx` like a ZIP archive, …) and looks for typical ransomware extensions (`.locked`, `.encrypted`, …) and ransom notes. A single odd file is skipped; a few of them stop the sync in **both** directions until you have checked them and continue in the app.
+- *Brake for changes* — like deletions, unusually many changed or renamed files in one run (more than 50 and more than 10 % of everything synced) are held back until you confirm.
+- *Previous versions* — when iCloud brings a new version of a file, the NAS copy it replaces goes to the recycle bin first. In *Both ways* mode, a file replaced in iCloud keeps its previous version in *Recently Deleted* (30 days; can be switched off in the settings — the file then keeps its iCloud id, which shared links depend on).
+- For the NAS itself, Btrfs snapshots (*Snapshot Replication*) of the target folder are the best protection.
+
 **Conflicts:** a file changed on the NAS is never overwritten. If it was changed in iCloud at the same time, the NAS version is kept as `name (conflict NAS <date>).ext` next to the iCloud version, and in *Both ways* mode the conflict copy is uploaded too, so both versions end up in iCloud. In *Download only* mode it stays on the NAS.
 
 iWork documents (Pages, Numbers, Keynote) are stored on the NAS as a single file and open again on your Apple devices after the round trip.

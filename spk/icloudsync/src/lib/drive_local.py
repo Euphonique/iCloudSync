@@ -230,9 +230,14 @@ class LocalSync:
 
     def run(self):
         from drive_engine import Selection
+        if self.m.get("ransom_hold"):
+            return
         sel = Selection.of(self.s.settings, self.m)
         ch = scan(self.m, sel, self.target)
         self.m.commit()
+        self.hold_changes = None
+        if not self._guard(ch):
+            return
         if ch.moved_dirs or ch.moved_files:
             for fid, parent, name, inode in ch.moved_dirs:
                 self._move_folder(fid, parent, name, inode)
@@ -241,6 +246,8 @@ class LocalSync:
             self.m.commit()
             # Paths below moved folders changed: look again before uploading
             ch = scan(self.m, Selection.of(self.s.settings, self.m), self.target)
+            if not self._guard(ch):
+                return
         if self.s.settings.get("local_delete") == "trash" and not self.s.stopped():
             self._deletions(ch)
         elif ch.deleted_files or ch.deleted_dirs:
@@ -273,11 +280,104 @@ class LocalSync:
                             os.path.relpath(path, self.target))
                 self.s.retry_folders.add(row["parent"])
                 continue
-            self._upload(row["parent"], row["name"], path, st, doc_id=row["docwsid"])
+            if self.s.settings.get("keep_versions", True):
+                self._replace_keeping(row, item, path, st)
+            else:
+                self._upload(row["parent"], row["name"], path, st, doc_id=row["docwsid"])
         self._refresh_rows()
         self.m.set("local_skip", json.dumps(self.skip) if self.skip else None)
         if ch.unsettled:
             LOGGER.info("iCloud Drive: %d file(s) still being written, uploaded next time", ch.unsettled)
+
+    # --- ransomware guard (drive_guard) and the brake for changes ---
+
+    def _guard(self, ch):
+        """Check what is about to go to iCloud. False: stop this pass.
+
+        Files that look encrypted stay out; a few of them stop the sync in
+        both directions until the user has looked. Unusually many changes
+        and renames are held back like mass deletions."""
+        from drive_engine import BRAKE_MIN_FILES, BRAKE_RATIO
+        import drive_guard
+
+        def new_dir_files(nd):
+            for name, path, st in nd.files:
+                yield nd, name, path, st
+            for sub in nd.dirs:
+                yield from new_dir_files(sub)
+
+        if not self.s.allow_suspicious:
+            cand = [("mod", row, path, st, row["name"]) for row, path, st in ch.modified]
+            cand += [("new", (fid, name), path, st, name) for fid, name, path, st in ch.new_files]
+            cand += [("mv", (row, parent, name), path, st, name) for row, parent, name, path, st in ch.moved_files]
+            cand += [("dir", (nd, name), path, st, name) for top in ch.new_dirs for nd, name, path, st in new_dir_files(top)]
+            bad = []
+            for kind, ref, path, st, name in cand:
+                reason = drive_guard.suspicious(path, name)
+                if reason:
+                    bad.append((kind, ref, path, st, reason))
+            if len(bad) >= drive_guard.SUSPECT_LIMIT:
+                self.s.ransom("nas", [os.path.relpath(b[2], self.target) for b in bad])
+                return False
+            if bad:
+                for kind, ref, path, st, reason in bad:
+                    self._skip(path, st, "looks encrypted: %s" % reason)
+                drop = {b[2] for b in bad}
+                ch.modified = [x for x in ch.modified if x[1] not in drop]
+                ch.new_files = [x for x in ch.new_files if x[2] not in drop]
+                ch.moved_files = [x for x in ch.moved_files if x[3] not in drop]
+                for top in ch.new_dirs:
+                    for nd, _n, _p, _s in list(new_dir_files(top)):
+                        nd.files = [f for f in nd.files if f[1] not in drop]
+                # skipped for good (until changed) — also for a rescan this run
+                self.m.set("local_skip", json.dumps(self.skip))
+
+        if self.hold_changes is None:
+            changes = len(ch.modified) + len(ch.moved_files)
+            total = self.m.stats()["files"]
+            self.hold_changes = (changes > BRAKE_MIN_FILES and changes > total * BRAKE_RATIO
+                                 and not self.m.get("allow_local_changes"))
+            if self.hold_changes:
+                LOGGER.warning("iCloud Drive: %d of %d files were changed or renamed on the NAS — held back "
+                               "(confirm in the iCloud Drive tab)", changes, total)
+                self.p.pending_local_changes = changes
+                self.p.warnings.append("%d changes on the NAS held back" % changes)
+                self.m.set("pending_local_changes", changes)
+                apple_id = (config_manager.get_account(self.s.account_id) or {}).get("apple_id", "")
+                notifier.notify(self.s.account_id, "drive_changes_local", "drive_changes_local_title",
+                                "drive_changes_local_msg", args=[apple_id, changes], throttle_hours=24,
+                                apple_id=apple_id)
+            elif changes:
+                self.m.set("allow_local_changes", None)
+                self.m.set("pending_local_changes", None)
+                notifier.clear_marker(self.s.account_id, "drive_changes_local")
+        if self.hold_changes:
+            ch.modified, ch.moved_files, ch.moved_dirs = [], [], []
+        return True
+
+    def _replace_keeping(self, row, item, path, st):
+        """Replace in iCloud and keep the version replaced: it is renamed,
+        the new content uploaded under the name, then the old one goes to
+        "Recently Deleted" (30 days). If the upload fails, it gets its name
+        back. The file gets a new id in iCloud."""
+        rel = os.path.relpath(path, self.target)
+        try:
+            self.drive.rename(item, full_name(item) + ".icloudsync-previous")
+        except Exception as e:
+            LOGGER.error("Could not keep the previous version of %s in iCloud: %s", rel, e)
+            self.p.failed += 1
+            return
+        ok = self._upload(row["parent"], row["name"], path, st)
+        old = self._remote(row["parent"], "docwsid", row["docwsid"])
+        try:
+            if ok:
+                if old:
+                    self.drive.trash([old])
+                self.m.delete_file(row["docwsid"])
+            elif old:
+                self.drive.rename(old, row["name"])
+        except Exception as e:
+            LOGGER.error("Previous version of %s in iCloud: %s", rel, e)
 
     @staticmethod
     def _count(nd):
@@ -558,15 +658,16 @@ class LocalSync:
             else:
                 LOGGER.error("Upload failed: %s: %s", rel, e)
                 self.p.failed += 1
-            return
+            return False
         except Exception as e:
             LOGGER.error("Upload failed: %s: %s", rel, e)
             self.p.failed += 1
-            return
+            return False
         self.skip.pop(rel, None)
         self.p.uploaded += 1
         self.refresh.setdefault(fid, {})[name] = path
         LOGGER.info("%s in iCloud: %s", "Replaced" if doc_id else "Uploaded", rel)
+        return True
 
     def _refresh_rows(self):
         """Store what iCloud holds now (ids, etag) for everything written,

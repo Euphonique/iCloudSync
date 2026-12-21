@@ -59,7 +59,10 @@ def _drive_state(account_id, settings):
         return {"state": "error"}
     m = DriveManifest(account_id)
     try:
-        held = m.get("pending_deletes") or m.get("pending_local_deletes") or m.get("space_short")
+        if m.get("ransom_hold"):
+            return {"state": "error"}
+        held = (m.get("pending_deletes") or m.get("pending_local_deletes") or m.get("space_short")
+                or m.get("pending_changes") or m.get("pending_local_changes"))
     finally:
         m.close()
     if p.failed or held:

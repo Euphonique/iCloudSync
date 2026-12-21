@@ -30,6 +30,7 @@ import icloud_client
 import notifier
 from drive_client import (ROOT, ZONE, DriveClient, DownloadStopped, TokenExpired,
                           content_tag, folder_id, full_name)
+import drive_guard
 from drive_manifest import DriveManifest
 
 LOGGER = logging.getLogger("drive_engine")
@@ -47,6 +48,8 @@ BRAKE_RATIO = 0.10
 # Downloads are held back when they would leave less than this free on the
 # target volume, until the user confirms or frees space
 SPACE_RESERVE = 1024 ** 3
+RANSOM_MSG = ("Possible ransomware: files that look encrypted were found (%s). The sync is stopped "
+              "until you have checked them.")
 PARALLEL_DOWNLOADS = 4  # default of the "parallel" setting
 URL_PREFETCH = 100     # download URLs fetched per request
 _FOLDER_TYPES = ("FOLDER", "APP_LIBRARY")
@@ -88,7 +91,8 @@ class DriveProgress:
     FIELDS = ("status", "phase", "current", "folders_scanned", "files_total", "files_done",
               "bytes_total", "bytes_done", "failed", "moved", "deleted", "conflicts",
               "pending_deletes", "full_scan", "started_at", "finished_at", "error", "warnings",
-              "uploaded", "upload_total", "trashed", "pending_local_deletes", "space_need", "space_free")
+              "uploaded", "upload_total", "trashed", "pending_local_deletes", "space_need", "space_free",
+              "pending_changes", "pending_local_changes")
 
     def __init__(self, account_id):
         self.account_id = account_id
@@ -100,6 +104,7 @@ class DriveProgress:
         self.failed = self.moved = self.deleted = self.conflicts = self.pending_deletes = 0
         self.uploaded = self.upload_total = self.trashed = self.pending_local_deletes = 0
         self.space_need = self.space_free = 0
+        self.pending_changes = self.pending_local_changes = 0
         self.full_scan = False
         self.started_at = self.finished_at = 0
         self.error = ""
@@ -630,6 +635,9 @@ class _DriveSync:
         # Set when the target cannot be written at all (volume full or gone):
         # the run ends as an error instead of failing file by file
         self.abort = ""
+        # The user looked at files flagged as encrypted and let them through
+        # (one run); see drive_guard
+        self.allow_suspicious = bool(manifest.get("allow_suspicious"))
 
     def stopped(self):
         return bool(self.abort) or should_stop(self.account_id)
@@ -661,8 +669,24 @@ class _DriveSync:
 
     # --- top level ---
 
+    def ransom(self, direction, files):
+        """Files that look encrypted by ransomware: stop syncing in both
+        directions until the user has looked (drive handler release_hold)."""
+        self.m.set("ransom_hold", json.dumps({"direction": direction, "files": files[:20], "at": int(time.time())}))
+        LOGGER.error("iCloud Drive sync stopped — files look encrypted by ransomware (%s): %s",
+                     "on the NAS" if direction == "nas" else "in iCloud", ", ".join(files[:10]))
+        apple_id = (config_manager.get_account(self.account_id) or {}).get("apple_id", "")
+        notifier.notify(self.account_id, "drive_ransom", "drive_ransom_title",
+                        "drive_ransom_msg_nas" if direction == "nas" else "drive_ransom_msg_icloud",
+                        args=[apple_id, ", ".join(files[:5])], throttle_hours=6, apple_id=apple_id)
+        self.abort = RANSOM_MSG % ("NAS" if direction == "nas" else "iCloud")
+
     def run(self, full):
         m, p = self.m, self.progress
+        if m.get("ransom_hold"):
+            # Nothing moves in either direction until the user has looked
+            self.abort = RANSOM_MSG % ("NAS" if json.loads(m.get("ransom_hold")).get("direction") == "nas" else "iCloud")
+            return self._finish()
         token = m.get("sync_token")
         full = (full or not token or bool(m.get("needs_full"))
                 or time.time() - float(m.get("last_full", 0)) >= FULL_SCAN_SECONDS)
@@ -732,6 +756,7 @@ class _DriveSync:
         fresh = config_manager.get_drive_settings(self.account_id)
         self.settings["mode"] = fresh["mode"]
         self.settings["local_delete"] = fresh["local_delete"]
+        self.settings["keep_versions"] = fresh.get("keep_versions", True)
         return fresh["mode"] == "two_way"
 
     def _local(self):
@@ -923,9 +948,30 @@ class _DriveSync:
             m.park_file(row)
         m.commit()
 
-        # 5. downloads
+        # 5. downloads — replacing many synced files at once is held back
+        # like mass deletions (ransomware on a Mac encrypting iCloud Drive)
+        replacing = [d for d in downloads if d[4] is not None]
+        total = m.stats()["files"]
+        if len(replacing) > BRAKE_MIN_FILES and len(replacing) > total * BRAKE_RATIO and not m.get("allow_changes"):
+            n = len(replacing)
+            LOGGER.warning("iCloud Drive: %d of %d files were changed in iCloud — held back "
+                           "(confirm in the iCloud Drive tab)", n, total)
+            p.pending_changes = n
+            p.warnings.append("%d changes from iCloud held back" % n)
+            m.set("pending_changes", n)
+            for d in replacing:
+                self.retry_folders.add(d[1])
+            downloads = [d for d in downloads if d[4] is None]
+            apple_id = (config_manager.get_account(self.account_id) or {}).get("apple_id", "")
+            notifier.notify(self.account_id, "drive_changes", "drive_changes_title", "drive_changes_msg",
+                            args=[apple_id, n], throttle_hours=24, apple_id=apple_id)
+        elif replacing:
+            m.set("allow_changes", None)
+            m.set("pending_changes", None)
+            notifier.clear_marker(self.account_id, "drive_changes")
         if not self.stopped():
             self._download_all(downloads)
+        m.set("allow_suspicious", None)
 
     def _failed(self, parent):
         """Count a failure; its folder is read again on the next run."""
@@ -1094,7 +1140,7 @@ class _DriveSync:
             m.delete_folder(f)
         m.commit()
 
-    def _recycle(self, path, rel):
+    def _recycle(self, path, rel, count=True):
         """Move to the share's #recycle (keeping the path inside the share),
         or to .icloudsync-trash/<date>/ when the recycle bin is off."""
         share = _share_root(self.target)
@@ -1111,7 +1157,7 @@ class _DriveSync:
             LOGGER.error("Could not move %s to the recycle bin: %s", rel, e)
             self.progress.failed += 1
             return False
-        if not os.path.isdir(dst):
+        if count and not os.path.isdir(dst):
             self.progress.deleted += 1
         return True
 
@@ -1183,13 +1229,24 @@ class _DriveSync:
             workers = max(1, min(8, int(self.settings.get("parallel") or PARALLEL_DOWNLOADS)))
         except (TypeError, ValueError):
             workers = PARALLEL_DOWNLOADS
+        suspects = []
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="drive-%s" % self.account_id) as pool:
             futures = {pool.submit(work, d): d for d in todo}
             for fut in as_completed(futures):
                 item, parent, name, rel, _row = futures[fut]
                 try:
                     part = fut.result()
-                    self._install(part, item, parent, name, rel)
+                    # Encrypted by ransomware in iCloud? Then it stays out
+                    reason = None if self.allow_suspicious else drive_guard.suspicious(part, name)
+                    if reason:
+                        os.remove(part)
+                        suspects.append(rel)
+                        self.retry_folders.add(parent)
+                        LOGGER.warning("Not put on the NAS, looks encrypted (%s): %s", reason, rel)
+                        if len(suspects) >= drive_guard.SUSPECT_LIMIT and not self.abort:
+                            self.ransom("icloud", suspects)
+                        continue
+                    self._install(part, item, parent, name, rel, keep_old=_row is not None)
                     p.files_done += 1
                 except (DownloadStopped, CancelledError):
                     # stopped mid-file, or cancelled before it started
@@ -1296,9 +1353,13 @@ class _DriveSync:
             self.progress.failed += 1
             return False
 
-    def _install(self, part, item, parent, name, rel):
+    def _install(self, part, item, parent, name, rel, keep_old=False):
         dest = _join(self.target, rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
+        if keep_old and os.path.isfile(dest):
+            # The version it replaces goes to the recycle bin, not lost
+            # (also when iCloud brings an unwanted change)
+            self._recycle(dest, rel, count=False)
         if item["_mtime"]:
             os.utime(part, (item["_mtime"], item["_mtime"]))
         os.chmod(part, 0o644)
