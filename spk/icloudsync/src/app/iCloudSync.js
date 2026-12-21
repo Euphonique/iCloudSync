@@ -206,6 +206,30 @@ SYNO.SDS.iCloudSync.grantShare = function (share, cb) {
     });
 };
 
+// The folder chooser returns DSM's virtual path (/home/x, /usbshare1/x).
+// File Station knows where that really is (/volume1/homes/<user>/x,
+// /volumeUSB1/usbshare/x), so the backend never has to guess. cb(path)
+// gets the virtual path back if the lookup fails.
+SYNO.SDS.iCloudSync.realPath = function (path, cb) {
+    if (!path || /^\/volume/.test(path)) return cb(path);
+    Ext.Ajax.request({
+        url: "/webapi/entry.cgi",
+        method: "POST",
+        headers: { "X-SYNO-TOKEN": SYNO.SDS.iCloudSync.synoToken() },
+        params: { api: "SYNO.FileStation.List", version: 2, method: "getinfo",
+                  path: Ext.encode([path]), additional: Ext.encode(["real_path"]) },
+        success: function (r) {
+            var real = "";
+            try {
+                var f = Ext.decode(r.responseText).data.files[0];
+                if (!f.code) real = f.additional.real_path;
+            } catch (e) {}
+            cb(real || path);
+        },
+        failure: function () { cb(path); }
+    });
+};
+
 SYNO.SDS.iCloudSync.showNotWritable = function (path, data) {
     var T = SYNO.SDS.iCloudSync._T, enc = Ext.util.Format.htmlEncode;
     SYNO.SDS.iCloudSync._showDialog({
@@ -383,6 +407,8 @@ Ext.define("SYNO.SDS.iCloudSync.MainWindow", {
                 ".ics-nav-item { display: flex; align-items: center; gap: 10px; padding: 7px 14px; margin: 2px 2px 2px 8px; cursor: pointer; border-radius: 8px; border: 1px solid transparent; font-size: 13px; color: #333; }" +
                 ".ics-nav-item:hover { background: #f4f8fc; border-color: #e0e5eb; }" +
                 ".ics-nav-sub { margin-left: 30px; }" +
+                // Menus with one choice of several: DSM's radio image in place of the checkbox
+                ".ics-radio-menu .x-menu-group-item .x-menu-item-icon { background-image: url(/scripts/ext-3/ux/images/svg/radio_button.svg) !important; }" +
                 // Drive file list: no grid lines, quiet header
                 ".ics-drive-files .x-grid3, .ics-drive-files .x-grid3-body, .ics-drive-files .x-panel-body { border: none !important; }" +
                 ".ics-drive-files .x-grid3-header { background: #fff !important; border: none !important; border-bottom: 1px solid #e8edf2 !important; }" +
@@ -3200,14 +3226,13 @@ Ext.define("SYNO.SDS.iCloudSync.SyncSettings", {
                     choose: function (ch, path) {
                         // path object has .path property (e.g. "/photo/iCloud")
                         var p = (path && path.path) ? path.path : (typeof path === "string" ? path : "");
-                        // Store as absolute path with volume prefix
-                        if (p && p.charAt(0) === "/") {
-                            self.targetDirField.setValue(p);
-                        } else if (p) {
-                            self.targetDirField.setValue("/" + p);
-                        }
                         ch.close();
-                        self._validateTargetPath(self.targetDirField.getValue());
+                        if (!p) return;
+                        // Store the real path with volume prefix
+                        SYNO.SDS.iCloudSync.realPath(p.charAt(0) === "/" ? p : "/" + p, function (real) {
+                            self.targetDirField.setValue(real);
+                            self._validateTargetPath(real);
+                        });
                     }
                 }
             });
@@ -4308,6 +4333,8 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
     constructor: function (config) {
         var self = this, T = SYNO.SDS.iCloudSync._T;
         this.accountId = null;
+        // Folder column: total size (default) or number of files, per browser
+        try { this._showCount = localStorage.getItem("ics-drive-metric") === "files"; } catch (e) { this._showCount = false; }
         this._reset();
 
         this.treeStore = new Ext.data.JsonStore({ fields: ["id", "kind", "name", "depth", "files"], data: [] });
@@ -4334,6 +4361,10 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
                     }
                     if (col === 0) {
                         self._toggle(r.get("id"));
+                        return;
+                    }
+                    if (e.getTarget(".ics-drive-metric")) {
+                        self._metricMenu(e.getXY());
                         return;
                     }
                     if (e.getTarget(".ics-library-arrow")) {
@@ -4545,6 +4576,24 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
     },
 
     // --- file downloads ---
+
+    // What the folder column shows: total size or number of files
+    _metricMenu: function (xy) {
+        var self = this, T = SYNO.SDS.iCloudSync._T;
+        var pick = function (count) {
+            self._showCount = count;
+            try { localStorage.setItem("ics-drive-metric", count ? "files" : "size"); } catch (e) {}
+            self._render();
+        };
+        if (this._mMenu) this._mMenu.destroy();
+        this._mMenu = new SYNO.ux.Menu({ cls: "ics-radio-menu", items: [
+            { text: T("drive:metric_size"), checked: !this._showCount, group: "ics-drive-metric",
+              handler: function () { pick(false); } },
+            { text: T("drive:metric_files"), checked: !!this._showCount, group: "ics-drive-metric",
+              handler: function () { pick(true); } }
+        ]});
+        this._mMenu.showAt(xy);
+    },
 
     _fileMenu: function (xy) {
         var self = this, T = SYNO.SDS.iCloudSync._T;
@@ -4856,8 +4905,19 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
                                 encodeURIComponent(this.accountId) + "&key=" + encodeURIComponent(n.icon)) +
                                 '" style="width:16px;height:16px;vertical-align:middle;margin-right:4px;border-radius:3px;" />'
                           : "📁 ";
-        // Total size of everything below (iCloud lists it with the folder)
-        var count = (!isRoot && n.size) ? SYNO.SDS.iCloudSync.Drive.fmtSize(n.size) : "";
+        // Total size of everything below (iCloud lists it with the folder) or
+        // the number of files; the root row holds the switch between both
+        var T = SYNO.SDS.iCloudSync._T, count;
+        if (isRoot) {
+            // Same "more" button DSM shows in grid headers
+            count = '<span class="ics-drive-metric" title="' + T("drive:metric_toggle") + '" ' +
+                'style="cursor:pointer;display:inline-block;width:12px;height:22px;vertical-align:top;margin-right:2px;' +
+                'background:url(/scripts/ext-3/ux/images/1x/grid_bt_more.png) no-repeat 0 0;"></span>';
+        } else if (this._showCount) {
+            count = n.files ? Number(n.files).toLocaleString() : "";
+        } else {
+            count = n.size ? SYNO.SDS.iCloudSync.Drive.fmtSize(n.size) : "";
+        }
         return '<span style="' + indent + 'font-size: 13px; line-height: 22px;' + (isRoot ? "font-weight:600;" : "") + '">' +
             arrow + icon + enc(r.get("name")) + '</span><span style="float: right; color: #999; font-size: 12px; line-height: 22px;">' +
             count + '</span>';
@@ -5051,8 +5111,10 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
                     choose: function (ch, path) {
                         var p = (path && path.path) ? path.path : (typeof path === "string" ? path : "");
                         if (p) {
-                            self.targetField.setValue(p.charAt(0) === "/" ? p : "/" + p);
-                            SYNO.SDS.iCloudSync.ensureWritable(self.appWin, self.targetField.getValue());
+                            SYNO.SDS.iCloudSync.realPath(p.charAt(0) === "/" ? p : "/" + p, function (real) {
+                                self.targetField.setValue(real);
+                                SYNO.SDS.iCloudSync.ensureWritable(self.appWin, real);
+                            });
                         }
                         ch.close();
                     }

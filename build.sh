@@ -46,8 +46,9 @@ chmod 755 "$STAGE/app/api.cgi"
 cp "$SRC_DIR"/app/index.html "$STAGE/app/"
 # DSM loads the app as <name>.js?v=<DSM build>, so the URL never changes
 # across package updates and browsers keep running the old UI. A versioned
-# file name forces a fresh download after every update.
-APP_JS="iCloudSync-${PKG_VER}.js"
+# file name forces a fresh download after every update. The content hash
+# does the same for test builds that keep the version number.
+APP_JS="iCloudSync-${PKG_VER}-$(md5sum "$SRC_DIR"/app/iCloudSync.js | cut -c1-8).js"
 cp "$SRC_DIR"/app/iCloudSync.js "$STAGE/app/$APP_JS"
 sed "s/\"iCloudSync\.js\"/\"$APP_JS\"/" "$SRC_DIR"/app/config > "$STAGE/app/config"
 cp -R "$SRC_DIR/app/images" "$STAGE/app/"
