@@ -4410,9 +4410,10 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
             viewConfig: { emptyText: '<div style="padding: 20px; color: #999;">' + T("drive:no_files") + '</div>', deferEmptyText: false },
             columns: [
                 { id: "ics-drive-fcheck", width: 34, menuDisabled: true,
-                  // Files keep an empty box of the same height, so all rows line up
                   renderer: function (v, meta, r) {
-                      return r.get("kind") === "folder" ? self._checkHtml(r) : '<div style="height: 16px; margin: 2px auto 0;"></div>';
+                      if (r.get("kind") === "folder") return self._checkHtml(r);
+                      return '<div class="' + (self._fileOn(r) ? "syno-ux-checkbox-checked" : "syno-ux-checkbox") +
+                          '" style="width: 16px; height: 16px; margin: 2px auto 0;"></div>';
                   } },
                 { id: "ics-drive-file", header: T("drive:col_name"), dataIndex: "name", sortable: true,
                   renderer: function (v, meta, r) { return self._fileNameHtml(r); } },
@@ -4445,7 +4446,9 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
                 },
                 cellclick: function (grid, row, col) {
                     var r = self.fileStore.getAt(row);
-                    if (col === 0 && r && r.get("kind") === "folder") self._toggle(r.get("id"));
+                    if (col !== 0 || !r) return;
+                    if (r.get("kind") === "folder") self._toggle(r.get("id"));
+                    else self._toggleFile(r);
                 },
                 rowdblclick: function (grid, row) {
                     var r = self.fileStore.getAt(row);
@@ -4496,6 +4499,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
                               files: 0, children: null, expanded: true };
         this._root = true;
         this._marks = {};
+        this._files = {};  // file ticks that differ from their folder
         this._loaded = false;
         this._appsCollapsed = false;
         this._selected = null;
@@ -4525,6 +4529,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
             var s = data.settings || {};
             self._root = s.root !== false;
             self._marks = s.marks || {};
+            self._files = s.files || {};
             if (!self._authenticated) {
                 self.treeStore.loadData([{ id: "", kind: "loading", name: SYNO.SDS.iCloudSync._T("drive:folders_need_login"), depth: 0 }]);
                 return;
@@ -4900,6 +4905,10 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
         var differs = Object.keys(this._marks).some(function (m) {
             var anc = self._marks[m].ancestors || [];
             return (id === ROOT || anc.indexOf(id) >= 0) && m !== id && !!self._marks[m].on !== on;
+        }) || Object.keys(this._files).some(function (d) {
+            // a file's ancestors include its own folder
+            var anc = self._files[d].ancestors || [];
+            return (id === ROOT || anc.indexOf(id) >= 0) && !!self._files[d].on !== on;
         });
         if (differs) return "some";
         return on ? "all" : "none";
@@ -4912,6 +4921,9 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
         // A new tick replaces whatever was decided below it
         Object.keys(this._marks).forEach(function (m) {
             if (id === ROOT || (self._marks[m].ancestors || []).indexOf(id) >= 0) delete self._marks[m];
+        });
+        Object.keys(this._files).forEach(function (d) {
+            if (id === ROOT || (self._files[d].ancestors || []).indexOf(id) >= 0) delete self._files[d];
         });
         if (id === ROOT) {
             this._root = value;
@@ -4926,11 +4938,30 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
         this._save();
     },
 
+    // A single file: its own tick beats its folder's
+    _fileOn: function (r) {
+        var mark = this._files[r.get("id")];
+        return mark ? !!mark.on : this._on(r.get("parent"));
+    },
+
+    _toggleFile: function (r) {
+        var id = r.get("id"), parent = r.get("parent"), ROOT = SYNO.SDS.iCloudSync.Drive.ROOT;
+        var value = !this._fileOn(r);
+        delete this._files[id];
+        if (this._on(parent) !== value) {
+            this._files[id] = { on: value, parent: parent,
+                                ancestors: parent === ROOT ? [] : this._ancestors(parent).concat([parent]) };
+        }
+        this._render();
+        this.fileGrid.getView().refresh();
+        this._save();
+    },
+
     _save: function () {
         var self = this, T = SYNO.SDS.iCloudSync._T;
         this.appWin.apiRequest("drive", {
             action: "set", account_id: this.accountId,
-            settings: Ext.encode({ root: this._root, marks: this._marks })
+            settings: Ext.encode({ root: this._root, marks: this._marks, files: this._files })
         }, function (success, data, errMsg) {
             if (!success) {
                 SYNO.SDS.iCloudSync._showMsg(T("overview:status_error"),

@@ -142,6 +142,8 @@ def _set(account_id, params):
         settings["root"] = bool(data["root"])
     if isinstance(data.get("marks"), dict):
         settings["marks"] = _clean_marks(data["marks"])
+    if isinstance(data.get("files"), dict):
+        settings["files"] = _clean_file_marks(data["files"])
     try:
         settings["poll_minutes"] = min(1440, max(1, int(data.get("poll_minutes", old["poll_minutes"]))))
     except (TypeError, ValueError):
@@ -191,7 +193,7 @@ def _set(account_id, params):
 
 
 def _save_drive(account_id, settings, old):
-    if (settings["root"], settings["marks"]) != (old["root"], old["marks"]):
+    if (settings["root"], settings["marks"], settings["files"]) != (old["root"], old["marks"], old["files"]):
         # Incremental runs only read changed folders; a new selection needs
         # one walk over the whole tree. The time tells a run that started
         # earlier not to clear it.
@@ -210,6 +212,16 @@ def _clean_marks(marks):
             continue
         anc = [a for a in (v.get("ancestors") or []) if isinstance(a, str)][:100]
         out[fid] = {"on": bool(v.get("on")), "ancestors": anc}
+    return out
+
+
+def _clean_file_marks(files):
+    out = {}
+    for doc, v in list(files.items())[:20000]:
+        if not isinstance(doc, str) or not isinstance(v, dict) or not isinstance(v.get("parent"), str):
+            continue
+        anc = [a for a in (v.get("ancestors") or []) if isinstance(a, str)][:100]
+        out[doc] = {"on": bool(v.get("on")), "parent": v["parent"], "ancestors": anc}
     return out
 
 
@@ -336,11 +348,9 @@ def _list(account_id, account, parent):
         return _err(500, "iCloud Drive could not be read: %s" % e)
     m = DriveManifest(account_id)
     try:
-        sel = drive_engine.Selection(config_manager.get_drive_settings(account_id),
-                                     m.all_folders())
+        sel = drive_engine.Selection.of(config_manager.get_drive_settings(account_id), m)
         sel.parent.update({it["drivewsid"]: parent for it in folder["items"]
                            if it.get("type") in ("FOLDER", "APP_LIBRARY")})
-        parent_on = sel.on(parent)
         folders, files = [], []
         for it in folder["items"]:
             if it.get("type") in ("FOLDER", "APP_LIBRARY"):
@@ -357,7 +367,7 @@ def _list(account_id, account, parent):
                 if row and content_tag(row["etag"]) == content_tag(it.get("etag")):
                     state = "synced"
                 else:
-                    state = "pending" if parent_on else "off"
+                    state = "pending" if sel.file_on(parent, it["docwsid"]) else "off"
                 files.append({"id": it["docwsid"], "zone": it.get("zone"), "name": full_name(it),
                               "size": it.get("size") or 0, "modified": it.get("dateModified", ""),
                               "state": state})

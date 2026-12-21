@@ -112,8 +112,12 @@ def scan(m, sel, target, dry=False):
                 elif skip.get(os.path.relpath(e.path, target)) != _stamp(st):
                     nd.files.append((e.name, e.path, st))
 
+    # Unsynced folders that hold ticked files: only those files are compared,
+    # nothing else in there is new or gone
+    partial = {f for f in m.file_folders() if f not in sync_fids and (f == ROOT or f in folders)}
+
     new_files_all = []
-    for fid in sync_fids:
+    for fid in sync_fids + sorted(partial):
         rel = path_of(fid)
         if rel is None:
             continue
@@ -127,10 +131,16 @@ def scan(m, sel, target, dry=False):
             m.set_folder_inode(fid, dir_ino)
         rows = {r["name"]: r for r in m.files_in(fid)}
         known_dirs = children.get(fid, {})
+        # Unticked files whose copy was kept: not new here, never uploaded
+        parked = m.parked_names(fid)
         seen = set()
         for e in entries:
             if excluded(e.name) or e.is_symlink():
                 seen.add(e.name)  # present: never read as "deleted here"
+                continue
+            if fid in partial and (e.is_dir() or e.name not in rows):
+                continue
+            if e.name in parked and e.name not in rows:
                 continue
             if e.is_dir():
                 if e.name in known_dirs:
@@ -220,7 +230,7 @@ class LocalSync:
 
     def run(self):
         from drive_engine import Selection
-        sel = Selection(self.s.settings, self.m.all_folders())
+        sel = Selection.of(self.s.settings, self.m)
         ch = scan(self.m, sel, self.target)
         self.m.commit()
         if ch.moved_dirs or ch.moved_files:
@@ -230,7 +240,7 @@ class LocalSync:
                 self._move_file(row, parent, name, path)
             self.m.commit()
             # Paths below moved folders changed: look again before uploading
-            ch = scan(self.m, Selection(self.s.settings, self.m.all_folders()), self.target)
+            ch = scan(self.m, Selection.of(self.s.settings, self.m), self.target)
         if self.s.settings.get("local_delete") == "trash" and not self.s.stopped():
             self._deletions(ch)
         elif ch.deleted_files or ch.deleted_dirs:

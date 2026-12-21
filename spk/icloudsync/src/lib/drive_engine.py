@@ -51,6 +51,15 @@ PARALLEL_DOWNLOADS = 4
 _FOLDER_TYPES = ("FOLDER", "APP_LIBRARY")
 
 
+class _Stat:
+    """A stored local state in the shape of os.stat() for put_file."""
+
+    def __init__(self, row):
+        self.st_mtime = row.get("local_mtime") or 0
+        self.st_size = row.get("local_size") or 0
+        self.st_ino = row.get("local_inode")
+
+
 def _size(n):
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024:
@@ -402,7 +411,7 @@ def _local_changes(account_id, settings, manifest):
     if not target or target.startswith("__") or not os.path.isdir(target):
         return False
     try:
-        return scan(manifest, Selection(settings, manifest.all_folders()), target, dry=True).any()
+        return scan(manifest, Selection.of(settings, manifest), target, dry=True).any()
     except Exception:
         LOGGER.exception("Local change check failed for %s", account_id)
         return False
@@ -415,30 +424,50 @@ class Selection:
     """Which folders a run covers (see config_manager.get_drive_settings).
 
     sync    — files and subfolders are synced
-    transit — not ticked, but a ticked folder lies below: read and created
-              locally so the sync can reach it, its own files stay out
+    transit — not ticked, but a ticked folder or file lies below: read and
+              created locally so the sync can reach it, its other files
+              stay out
     skip    — neither
+
+    A file mark (settings "files") beats its folder: an unticked file in a
+    synced folder stays out, a ticked file in an unsynced one comes in.
     """
 
-    def __init__(self, settings, folders):
+    def __init__(self, settings, folders, file_parents=None):
         self.root = bool(settings.get("root", True))
         marks = settings.get("marks") or {}
         self.marks = {f: bool(v.get("on") if isinstance(v, dict) else v) for f, v in marks.items()}
+        files = settings.get("files") or {}
+        self.file_marks = {d: bool(v.get("on")) for d, v in files.items() if isinstance(v, dict)}
         # drivewsid -> parent, from the manifest; listings update it
         self.parent = {f: v["parent"] for f, v in folders.items()}
         self.transit = set()
-        for f, v in marks.items():
-            if not self.marks[f]:
-                continue
-            if isinstance(v, dict):
-                self.transit.update(v.get("ancestors") or [])
+        reach = [(self.parent.get(f), (v.get("ancestors") if isinstance(v, dict) else None))
+                 for f, v in marks.items() if self.marks[f]]
+        # A ticked file needs its folder read, not only the ones above it;
+        # where the manifest has it now wins over where it was ticked
+        file_parents = file_parents or {}
+        reach += [(file_parents.get(d) or v.get("parent"), (v.get("ancestors") or []) + [v.get("parent")])
+                  for d, v in files.items() if isinstance(v, dict) and v.get("on")]
+        for p, ancestors in reach:
+            self.transit.update(a for a in (ancestors or []) if a)
             # The manifest knows where a ticked folder is now, even if it
             # was moved since it was ticked
-            p, depth = self.parent.get(f), 0
+            depth = 0
             while p and depth < 200:
                 self.transit.add(p)
                 p, depth = self.parent.get(p), depth + 1
         self.transit.discard(ROOT)
+
+    @classmethod
+    def of(cls, settings, manifest):
+        return cls(settings, manifest.all_folders(), manifest.file_parents(list(settings.get("files") or {})))
+
+    def file_on(self, parent, docwsid):
+        """True if this file is synced."""
+        if docwsid in self.file_marks:
+            return self.file_marks[docwsid]
+        return self.on(parent)
 
     def on(self, fid):
         """True if the folder's files are synced."""
@@ -464,7 +493,7 @@ class _DriveSync:
         self.m = manifest
         self.target = target
         self.settings = settings
-        self.sel = Selection(settings, manifest.all_folders())
+        self.sel = Selection.of(settings, manifest)
         self.progress = progress
         self.tmp_dir = os.path.join(target, TMP_DIR)
         self.list_failed = False
@@ -629,12 +658,12 @@ class _DriveSync:
         return {f for f in dirty if f in known or f == ROOT}
 
     def _included(self, parent, item):
-        """Folders: synced or passed through to a ticked subfolder.
-        Files: only inside synced folders."""
+        """Folders: synced or passed through to a ticked subfolder or file.
+        Files: inside synced folders, or ticked themselves."""
         if item.get("type") in _FOLDER_TYPES:
             self.sel.parent[item["drivewsid"]] = parent
             return self.sel.state(item["drivewsid"]) != SKIP
-        return self.sel.on(parent)
+        return self.sel.file_on(parent, item["docwsid"])
 
     def _scan(self, dirty):
         """List folders: everything (dirty=None) or the dirty ones plus every
@@ -758,7 +787,9 @@ class _DriveSync:
                 LOGGER.info("No longer selected, local copy kept: %s", cur.get(f))
             m.delete_folder(f)
         for row in forget_files:
-            m.delete_file(row["docwsid"])
+            # The NAS copy stays; parked, so ticking it again later can tell
+            # which side changed meanwhile
+            m.park_file(row)
         m.commit()
 
         # 5. downloads
@@ -990,6 +1021,10 @@ class _DriveSync:
             todo.append(d)
         if not self._space_ok(todo):
             return
+        # Copies already there were adopted above: count real downloads only
+        p.files_total = len(todo)
+        p.bytes_total = sum(d[0].get("size") or 0 for d in todo)
+        p.save()
 
         with ThreadPoolExecutor(max_workers=PARALLEL_DOWNLOADS) as pool:
             futures = {pool.submit(work, d): d for d in todo}
@@ -1061,7 +1096,28 @@ class _DriveSync:
         """A file is already at dest. True = download over it (after moving
         a locally changed one aside), False = nothing to download."""
         st = os.stat(dest)
-        if row is None:
+        parked = self.m.parked(item["docwsid"]) if row is None else None
+        if parked and (parked["parent"], parked["name"]) == (parent, name):
+            # Ticked again: the copy kept when it was unticked. Compare both
+            # sides with the state they had then.
+            same_here = parked.get("local_size") == st.st_size and                 abs((parked.get("local_mtime") or 0) - st.st_mtime) < 2
+            same_there = content_tag(parked.get("etag")) == content_tag(item.get("etag"))
+            if same_here and same_there:
+                self.m.put_file(item, parent, name, st)
+                self.m.commit()
+                return False
+            if same_here:
+                self.m.unpark(item["docwsid"])
+                return True  # only iCloud changed: replace the old copy
+            if same_there:
+                # Only the NAS copy changed: keep it. The row holds the state
+                # from before, so it counts as changed here (two-way uploads it)
+                self.m.put_file(item, parent, name, _Stat(parked))
+                self.m.commit()
+                LOGGER.info("Selected again, changed here meanwhile — kept: %s", rel)
+                return False
+            self.m.unpark(item["docwsid"])  # both changed: conflict copy below
+        elif row is None:
             # Unknown to us: a copy from an earlier, interrupted run or one
             # the user put there. Same size and date -> adopt it.
             if st.st_size == item.get("size") and abs(st.st_mtime - item["_mtime"]) < 2:

@@ -38,6 +38,19 @@ CREATE TABLE IF NOT EXISTS files (
 );
 CREATE INDEX IF NOT EXISTS files_parent ON files (parent);
 CREATE INDEX IF NOT EXISTS folders_parent ON folders (parent);
+-- Files that were synced and then deselected: the NAS copy stays, and
+-- this remembers the state it had, so ticking the file again tells who
+-- changed what since (no needless conflict copy)
+CREATE TABLE IF NOT EXISTS parked (
+    docwsid       TEXT PRIMARY KEY,
+    parent        TEXT,
+    name          TEXT,
+    etag          TEXT,
+    local_mtime   REAL,
+    local_size    INTEGER,
+    local_inode   INTEGER
+);
+CREATE INDEX IF NOT EXISTS parked_parent ON parked (parent);
 CREATE TABLE IF NOT EXISTS state (
     key    TEXT PRIMARY KEY,
     value  TEXT
@@ -141,6 +154,7 @@ class DriveManifest:
             (item["docwsid"], item.get("drivewsid"), item.get("zone"), parent, name,
              item.get("size"), item.get("etag"), item.get("_mtime"),
              local_stat.st_mtime, local_stat.st_size, local_stat.st_ino, int(time.time())))
+        self.unpark(item["docwsid"])
 
     def move_file(self, docwsid, parent, name, etag):
         self.conn.execute("UPDATE files SET parent = ?, name = ?, etag = ? WHERE docwsid = ?",
@@ -149,11 +163,35 @@ class DriveManifest:
     def delete_file(self, docwsid):
         self.conn.execute("DELETE FROM files WHERE docwsid = ?", (docwsid,))
 
+    # --- deselected files whose NAS copy was kept ---
+
+    def park_file(self, row):
+        self.conn.execute(
+            "INSERT OR REPLACE INTO parked (docwsid, parent, name, etag, local_mtime, local_size, local_inode) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (row["docwsid"], row["parent"], row["name"], row.get("etag"), row.get("local_mtime"),
+             row.get("local_size"), row.get("local_inode")))
+        self.delete_file(row["docwsid"])
+
+    def parked(self, docwsid):
+        r = self.conn.execute("SELECT * FROM parked WHERE docwsid = ?", (docwsid,)).fetchone()
+        return dict(r) if r else None
+
+    def parked_names(self, parent):
+        return {r[0] for r in self.conn.execute("SELECT name FROM parked WHERE parent = ?", (parent,))}
+
+    def unpark(self, docwsid):
+        self.conn.execute("DELETE FROM parked WHERE docwsid = ?", (docwsid,))
+
+    def file_folders(self):
+        """Folders that hold synced files (also unselected ones with ticked files)."""
+        return {r[0] for r in self.conn.execute("SELECT DISTINCT parent FROM files")}
+
     def stats(self):
         r = self.conn.execute("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files").fetchone()
         return {"files": r[0], "size": r[1],
                 "folders": self.conn.execute("SELECT COUNT(*) FROM folders").fetchone()[0]}
 
     def clear(self):
-        self.conn.executescript("DELETE FROM folders; DELETE FROM files; DELETE FROM state;")
+        self.conn.executescript("DELETE FROM folders; DELETE FROM files; DELETE FROM parked; DELETE FROM state;")
         self.conn.commit()

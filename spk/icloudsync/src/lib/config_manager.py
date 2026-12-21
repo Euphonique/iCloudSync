@@ -508,12 +508,14 @@ def get_drive_settings(account_id):
     a folder's drivewsid to {"on": bool, "ancestors": [drivewsid, …]}. A
     folder is synced if the nearest marked level (itself or an ancestor)
     is on; the ancestors let the sync reach a ticked folder inside an
-    unticked one.
+    unticked one. `files` does the same for single files: docwsid ->
+    {"on": bool, "parent": drivewsid, "ancestors": [...]}; a file mark
+    beats its folder's state.
     """
     settings = {"enabled": False, "target_dir": "",
                 # download: iCloud -> NAS; two_way: NAS changes go to iCloud too
                 "mode": "download", "local_delete": "off",
-                "root": True, "marks": {},
+                "root": True, "marks": {}, "files": {},
                 # deleted in iCloud -> local recycle bin, or keep local copy
                 "remote_delete": "trash",
                 "poll_minutes": 5}
@@ -531,6 +533,8 @@ def get_drive_settings(account_id):
                              for fid in saved.get("selected") or []}
     if not isinstance(settings["marks"], dict):
         settings["marks"] = {}
+    if not isinstance(settings["files"], dict):
+        settings["files"] = {}
     if settings["local_delete"] not in DRIVE_LOCAL_DELETE:
         settings["local_delete"] = "off"
     if settings["mode"] not in DRIVE_MODES:
