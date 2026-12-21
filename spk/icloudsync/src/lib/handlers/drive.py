@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
@@ -59,6 +60,13 @@ def handle(params):
         return _trash(account_id, account, params)
     if action == "local_path":
         return _local_path(account_id, params.getvalue("id", "").strip())
+    if action == "confirm_space":
+        m = DriveManifest(account_id)
+        try:
+            m.set("allow_low_space", 1)
+        finally:
+            m.close()
+        return _start(account_id, account, True)
     if action == "confirm_deletes":
         m = DriveManifest(account_id)
         try:
@@ -86,6 +94,10 @@ def _get(account_id):
         stats["last_run"] = int(float(m.get("last_run", 0) or 0))
         stats["pending_deletes"] = int(m.get("pending_deletes", 0) or 0)
         stats["pending_local_deletes"] = int(m.get("pending_local_deletes", 0) or 0)
+        try:
+            stats["space_short"] = json.loads(m.get("space_short") or "null")
+        except ValueError:
+            stats["space_short"] = None
     finally:
         m.close()
     settings = config_manager.get_drive_settings(account_id)
@@ -108,9 +120,10 @@ def _get(account_id):
 
 
 def _set(account_id, params):
-    running, _ = _running(account_id)
-    if running:
-        return _err(304, "A Drive sync is running — stop it or wait until it has finished")
+    # Saving works during a run: the run keeps its selection, re-reads mode
+    # and delete settings before they matter, and a selection change made
+    # meanwhile survives it (needs_full newer than the run's start). Only a
+    # new target folder stops the run first.
     try:
         data = json.loads(params.getvalue("settings", "") or "{}")
     except ValueError:
@@ -137,9 +150,14 @@ def _set(account_id, params):
     target = str(data.get("target_dir", old["target_dir"]) or "").strip()
     if settings["enabled"] and not target:
         return _err(402, "Please choose a target folder for iCloud Drive")
-    if target:
-        from handlers.config import _grant_share_access
+    new_target = target != old["target_dir"]
+    if target and new_target:
+        # Store the real path, like the photo target: the scheduler has no
+        # DSM session to resolve /home/... or a share name later
+        from handlers.config import (_get_dsm_username, _grant_share_access, _resolve_home_path,
+                                     _resolve_share_path)
         from sync_engine import _resolve_target_dir, _writable
+        target = _resolve_home_path(_resolve_share_path(target), _get_dsm_username())
         resolved = _resolve_target_dir(target, account_id)
         if resolved.startswith("__"):
             return _err(402, "The folder %s cannot be used" % target)
@@ -151,22 +169,38 @@ def _set(account_id, params):
             _grant_share_access(resolved)
             if not _writable(resolved):
                 return _err(403, "The package user 'iCloudSync' cannot write to %s" % target)
+        new_target = target != old["target_dir"]
     settings["target_dir"] = target
 
-    m = DriveManifest(account_id)
-    try:
-        if target != old["target_dir"] and old["target_dir"]:
-            # A new target starts from scratch; files already there that
-            # match iCloud (size + date) are adopted, not downloaded again
+    if not (new_target and old["target_dir"]):
+        _save_drive(account_id, settings, old)
+        return _get(account_id)
+    # A new target starts from scratch; files already there that match
+    # iCloud (size + date) are adopted, not downloaded again. The manifest
+    # is reset with the lock held, so no run works on it meanwhile.
+    with drive_engine.paused(account_id) as ok:
+        if not ok:
+            return _err(304, "The running Drive sync did not stop in time — please try again")
+        m = DriveManifest(account_id)
+        try:
             m.clear()
-        elif (settings["root"], settings["marks"]) != (old["root"], old["marks"]):
-            # Incremental runs only read changed folders; a new selection
-            # needs one walk over the whole tree
-            m.set("needs_full", 1)
-    finally:
-        m.close()
-    config_manager.save_drive_settings(account_id, settings)
+        finally:
+            m.close()
+        config_manager.save_drive_settings(account_id, settings)
     return _get(account_id)
+
+
+def _save_drive(account_id, settings, old):
+    if (settings["root"], settings["marks"]) != (old["root"], old["marks"]):
+        # Incremental runs only read changed folders; a new selection needs
+        # one walk over the whole tree. The time tells a run that started
+        # earlier not to clear it.
+        m = DriveManifest(account_id)
+        try:
+            m.set("needs_full", int(time.time()))
+        finally:
+            m.close()
+    config_manager.save_drive_settings(account_id, settings)
 
 
 def _clean_marks(marks):
@@ -244,7 +278,7 @@ def _quick(account_id, account, fn):
 
 
 def _app_info(account_id, account, ids):
-    """App folders come without file counts, so whether they hold
+    """App folders come without file counts and sizes, so whether they hold
     subfolders is unknown. Read them (20 per request) to find out; without
     subfolders the direct file count is also the exact total."""
     from drive_client import DriveClient
@@ -259,7 +293,15 @@ def _app_info(account_id, account, ids):
     for fid, listing in listed.items():
         items = listing.get("items") or []
         sub = any(it.get("type") in ("FOLDER", "APP_LIBRARY") for it in items)
-        info[fid] = {"subfolders": sub, "files": None if sub else len(items)}
+        # No total size either: files plus the subfolders' totals
+        size = 0
+        for it in items:
+            part = it.get("size") if it.get("type") == "FILE" else it.get("assetQuota")
+            if part is None:
+                size = None
+                break
+            size += part
+        info[fid] = {"subfolders": sub, "files": None if sub else len(items), "size": size}
     return {"success": True, "data": {"folders": info}}
 
 
@@ -307,7 +349,7 @@ def _list(account_id, account, parent):
                 # App folders come without counts -> unknown (None).
                 fc, dc = it.get("fileCount"), it.get("directChildrenCount")
                 folders.append({"id": it["drivewsid"], "name": full_name(it), "type": it["type"],
-                                "files": fc or 0,
+                                "files": fc or 0, "size": it.get("assetQuota"),
                                 "subfolders": None if fc is None or dc is None else dc != fc,
                                 "icon": _app_icon(account_id, client.api, it)})
             else:

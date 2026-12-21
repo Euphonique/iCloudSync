@@ -16,6 +16,7 @@ Safety rules (docs/internal/icloud-drive-plan.md):
 """
 import calendar
 import contextlib
+import errno
 import fcntl
 import json
 import logging
@@ -40,8 +41,19 @@ FULL_SCAN_SECONDS = 24 * 3600
 # AND this share of all synced files (e.g. iCloud answered oddly)
 BRAKE_MIN_FILES = 50
 BRAKE_RATIO = 0.10
+# Downloads are held back when they would leave less than this free on the
+# target volume, until the user confirms or frees space
+SPACE_RESERVE = 1024 ** 3
 PARALLEL_DOWNLOADS = 4
 _FOLDER_TYPES = ("FOLDER", "APP_LIBRARY")
+
+
+def _size(n):
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024:
+            return "%.0f %s" % (n, unit) if unit == "B" else "%.1f %s" % (n, unit)
+        n /= 1024.0
+    return "%.1f TB" % n
 
 
 # --- progress, lock, stop ---------------------------------------------------
@@ -50,7 +62,7 @@ class DriveProgress:
     FIELDS = ("status", "phase", "current", "folders_scanned", "files_total", "files_done",
               "bytes_total", "bytes_done", "failed", "moved", "deleted", "conflicts",
               "pending_deletes", "full_scan", "started_at", "finished_at", "error", "warnings",
-              "uploaded", "upload_total", "trashed", "pending_local_deletes")
+              "uploaded", "upload_total", "trashed", "pending_local_deletes", "space_need", "space_free")
 
     def __init__(self, account_id):
         self.account_id = account_id
@@ -61,6 +73,7 @@ class DriveProgress:
         self.bytes_total = self.bytes_done = 0
         self.failed = self.moved = self.deleted = self.conflicts = self.pending_deletes = 0
         self.uploaded = self.upload_total = self.trashed = self.pending_local_deletes = 0
+        self.space_need = self.space_free = 0
         self.full_scan = False
         self.started_at = self.finished_at = 0
         self.error = ""
@@ -124,6 +137,26 @@ def _drive_lock(account_id):
             except OSError:
                 pass
         os.close(fd)
+
+
+@contextlib.contextmanager
+def paused(account_id, timeout=60):
+    """Stop a running Drive sync and hold its lock, so no run starts while
+    the caller changes what it works on. Yields False on timeout."""
+    deadline = time.time() + timeout
+    asked = False
+    while True:
+        with _drive_lock(account_id) as acquired:
+            if acquired:
+                yield True
+                return
+        if time.time() > deadline:
+            yield False
+            return
+        if not asked:
+            request_stop(account_id)
+            asked = True
+        time.sleep(0.5)
 
 
 def runner_alive(account_id):
@@ -434,9 +467,37 @@ class _DriveSync:
         self.list_failed = False
         # Folders with a failed download/move; read again on the next run
         self.retry_folders = set()
+        # Set when the target cannot be written at all (volume full or gone):
+        # the run ends as an error instead of failing file by file
+        self.abort = ""
 
     def stopped(self):
-        return should_stop(self.account_id)
+        return bool(self.abort) or should_stop(self.account_id)
+
+    _WRITE_PROBLEMS = {
+        "full": "The volume of the Drive target folder is full",
+        "readonly": "The volume of the Drive target folder is read-only (crashed or mounted read-only)",
+        "gone": "The Drive target folder is no longer available (volume removed or unmounted?)",
+    }
+
+    def _write_problem(self, e):
+        """Why no file can be written to the target any more, or None."""
+        if isinstance(e, OSError) and e.errno in (errno.ENOSPC, errno.EDQUOT):
+            return "full"
+        if isinstance(e, OSError) and e.errno == errno.EROFS:
+            return "readonly"
+        if not os.path.isdir(self.target):
+            return "gone"
+        return None
+
+    def _abort(self, problem):
+        if self.abort:
+            return
+        self.abort = self._WRITE_PROBLEMS[problem]
+        LOGGER.error("iCloud Drive sync stopped: %s (%s)", self.abort, self.target)
+        apple_id = (config_manager.get_account(self.account_id) or {}).get("apple_id", "")
+        notifier.notify(self.account_id, "drive_write", "drive_write_title", "drive_write_%s_msg" % problem,
+                        args=[apple_id, self.target], throttle_hours=24, apple_id=apple_id)
 
     # --- top level ---
 
@@ -458,11 +519,10 @@ class _DriveSync:
             new_token = self.drive.sync_token()
         p.full_scan = full
 
-        two_way = self.settings.get("mode") == "two_way"
         if not full and not records and not m.get("retry_folders"):
             LOGGER.info("iCloud Drive: no changes in iCloud")
             m.set("sync_token", new_token)
-            if two_way:
+            if self._two_way():
                 self._local()
             return self._finish()
 
@@ -481,17 +541,35 @@ class _DriveSync:
             return self._finish()
         # NAS -> iCloud after iCloud -> NAS: edits made on both sides are
         # conflict copies by now, so nothing in iCloud gets overwritten
-        if two_way:
+        if self._two_way():
             self._local()
             if self.stopped():
                 return self._finish()
 
         m.set("sync_token", new_token)
-        m.set("needs_full", 1 if self.list_failed else None)
+        # A selection saved during this run (needs_full = its time) still
+        # needs its walk over the whole tree
+        pending = float(m.get("needs_full") or 0)
+        if self.list_failed:
+            m.set("needs_full", 1)
+        elif pending < self.progress.started_at:
+            m.set("needs_full", None)
         m.set("retry_folders", json.dumps(sorted(self.retry_folders)) if self.retry_folders else None)
         if full and not self.list_failed:
             m.set("last_full", int(time.time()))
         return self._finish()
+
+    def _two_way(self):
+        """Re-read mode and NAS deletes as saved now (they may change while
+        this run lists and downloads); the selection stays the one this run
+        started with."""
+        if self.abort or not os.path.isdir(self.target):
+            # A missing target must never read as "everything was deleted here"
+            return False
+        fresh = config_manager.get_drive_settings(self.account_id)
+        self.settings["mode"] = fresh["mode"]
+        self.settings["local_delete"] = fresh["local_delete"]
+        return fresh["mode"] == "two_way"
 
     def _local(self):
         from drive_local import LocalSync
@@ -503,7 +581,10 @@ class _DriveSync:
 
     def _finish(self):
         p = self.progress
-        if self.stopped():
+        if self.abort:
+            p.status = "error"
+            p.error = self.abort
+        elif self.stopped():
             p.status = "stopped"
         elif p.status == "syncing":
             p.status = "complete"
@@ -790,7 +871,7 @@ class _DriveSync:
         m.set("pending_deletes", None)
         # Deletions went through: the next brake must notify right away
         notifier.clear_marker(self.account_id, "drive_brake")
-        keep = self.settings["remote_delete"] == "keep"
+        keep = config_manager.get_drive_settings(self.account_id)["remote_delete"] == "keep"
 
         for f in sorted(tops, key=lambda x: (cur.get(x) or "").count("/")):
             rel = cur.get(f)
@@ -892,6 +973,8 @@ class _DriveSync:
             if os.path.lexists(dest) and not self._make_room(dest, rel, item, parent, name, row):
                 continue
             todo.append(d)
+        if not self._space_ok(todo):
+            return
 
         with ThreadPoolExecutor(max_workers=PARALLEL_DOWNLOADS) as pool:
             futures = {pool.submit(work, d): d for d in todo}
@@ -904,14 +987,59 @@ class _DriveSync:
                 except DownloadStopped:
                     pass
                 except Exception as e:
-                    LOGGER.error("Download failed: %s: %s", rel, e)
-                    self._failed(parent)
+                    problem = self._write_problem(e)
+                    if problem:
+                        self.retry_folders.add(parent)
+                        self._abort(problem)
+                    else:
+                        LOGGER.error("Download failed: %s: %s", rel, e)
+                        self._failed(parent)
                 p.current = rel
                 p.save_throttled()
                 if self.stopped():
                     for other in futures:
                         other.cancel()
         self._clean_tmp()
+
+    def _space_ok(self, todo):
+        """Hold all downloads back when they would fill the target volume
+        (less than SPACE_RESERVE left), until the user frees space, changes
+        the selection or confirms. Their folders are read again later."""
+        m, p = self.m, self.progress
+        need = 0
+        for item, _parent, _name, _rel, _row in todo:
+            part = os.path.join(self.tmp_dir, "%s.%s.part" % (item["docwsid"], content_tag(item.get("etag"))))
+            try:
+                have = os.path.getsize(part)
+            except OSError:
+                have = 0
+            need += max(0, (item.get("size") or 0) - have)
+        try:
+            st = os.statvfs(self.target)
+            free = st.f_bavail * st.f_frsize
+        except OSError:
+            return True  # unknown: the write errors will tell
+        if need <= free - SPACE_RESERVE:
+            m.set("space_short", None)
+            m.set("allow_low_space", None)
+            notifier.clear_marker(self.account_id, "drive_space")
+            return True
+        if m.get("allow_low_space"):
+            LOGGER.warning("iCloud Drive: %s to download, %s free — continuing as confirmed",
+                           _size(need), _size(free))
+            return True
+        LOGGER.warning("iCloud Drive: %d file(s) with %s to download, but only %s free on the target "
+                       "volume — downloads held back (confirm in the iCloud Drive tab)",
+                       len(todo), _size(need), _size(free))
+        p.space_need, p.space_free = need, free
+        p.files_total = p.bytes_total = 0
+        m.set("space_short", json.dumps({"need": need, "free": free}))
+        for d in todo:
+            self.retry_folders.add(d[1])
+        apple_id = (config_manager.get_account(self.account_id) or {}).get("apple_id", "")
+        notifier.notify(self.account_id, "drive_space", "drive_space_title", "drive_space_msg",
+                        args=[apple_id, _size(need), _size(free)], throttle_hours=24, apple_id=apple_id)
+        return False
 
     def _make_room(self, dest, rel, item, parent, name, row):
         """A file is already at dest. True = download over it (after moving

@@ -4094,6 +4094,14 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
             else if (action === "full") self.start(true);
             else if (action === "stop") self.stop();
             else if (action === "confirm") self.confirmDeletes();
+            else if (action === "space") self.confirmSpace();
+            else if (action === "folders") {
+                SYNO.SDS.iCloudSync.Drive.tabs().forEach(function (t) {
+                    if (t instanceof SYNO.SDS.iCloudSync.DriveFolders && t.ownerCt && t.ownerCt.setActiveTab) {
+                        t.ownerCt.setActiveTab(t);
+                    }
+                });
+            }
         });
     },
 
@@ -4153,6 +4161,24 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
         });
     },
 
+    confirmSpace: function () {
+        var self = this, T = SYNO.SDS.iCloudSync._T, D = SYNO.SDS.iCloudSync.Drive, sp = this._space || {};
+        SYNO.SDS.iCloudSync._showDialog({
+            title: T("drive:space_title"),
+            msg: T("drive:confirm_space", [D.fmtSize(sp.need), D.fmtSize(sp.free)]),
+            level: "warning", width: 520, height: 240,
+            buttons: [
+                { text: T("common:cancel"), choice: "cancel" },
+                { text: T("drive:btn_space_continue"), primary: true, danger: true, choice: "ok" }
+            ],
+            onClick: function (choice) {
+                if (choice !== "ok") return;
+                self.appWin.apiRequest("drive", { action: "confirm_space", account_id: self.accountId },
+                    function () { self.refresh(); });
+            }
+        });
+    },
+
     _btn: function (action, label, cls, disabled) {
         return '<a href="#" class="ics-ov-action-btn ' + (cls || "") + (disabled ? " ics-btn-disabled" : "") +
             ' ics-act" data-ics="' + action + '" style="margin-right: 8px;">' +
@@ -4169,6 +4195,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
         var icon, title, sub = [], btns = [], bar = "";
         this._pending = st.pending_deletes || p.pending_deletes || 0;
         this._pendingLocal = st.pending_local_deletes || p.pending_local_deletes || 0;
+        this._space = st.space_short || null;
 
         if (!s.target_dir) {
             icon = "ics-icon-idle"; title = T("drive:status_never");
@@ -4195,8 +4222,8 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
             icon = "ics-icon-err"; title = T("drive:status_error_title");
             sub.push(enc(p.error || ""));
         } else if (p.finished_at) {
-            icon = (p.failed || this._pending || this._pendingLocal) ? "ics-icon-warn" : "ics-icon-ok";
-            title = T("overview:status_uptodate");
+            icon = (p.failed || this._pending || this._pendingLocal || this._space) ? "ics-icon-warn" : "ics-icon-ok";
+            title = this._space ? T("drive:space_title") : T("overview:status_uptodate");
             sub.push(T("overview:status_connected"));
         } else {
             icon = "ics-icon-idle"; title = T("drive:status_never");
@@ -4212,10 +4239,18 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
         if (this._pendingLocal) {
             sub.push('<span style="color:#b8860b;">' + T("drive:pending_local_deletes", [this._pendingLocal]) + "</span>");
         }
+        if (this._space) {
+            sub.push('<span style="color:#d0021b;">' + T("drive:space_short",
+                [D.fmtSize(this._space.need), D.fmtSize(this._space.free)]) + "</span>");
+        }
         if (!running) {
             btns.push(this._btn("start", T("overview:btn_sync_now"), "ics-btn-blue", !ready));
             btns.push(this._btn("full", T("drive:btn_full"), "", !ready));
             if (this._pending || this._pendingLocal) btns.push(this._btn("confirm", T("drive:btn_confirm_deletes"), "ics-btn-red"));
+            if (this._space) {
+                btns.push(this._btn("folders", T("drive:btn_space_folders"), ""));
+                btns.push(this._btn("space", T("drive:btn_space_continue"), "ics-btn-red"));
+            }
         }
 
         // Same rows, labels and order as the photo status page
@@ -4298,7 +4333,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
                         return;
                     }
                     if (col === 0) {
-                        if (!self._syncRunning) self._toggle(r.get("id"));
+                        self._toggle(r.get("id"));
                         return;
                     }
                     if (e.getTarget(".ics-library-arrow")) {
@@ -4356,18 +4391,12 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
             items: [this.fileGrid]
         });
 
-        this.syncBlockedBanner = new Ext.BoxComponent({
-            hidden: true,
-            autoEl: { tag: "div", style: "background:#fff3cd;border-left:4px solid #f0ad4e;padding:10px 14px;font-size:13px;color:#7a5d00;",
-                      html: T("drive:banner_running") }
-        });
-
         var cfg = Ext.apply({
             title: T("drive:tab_folders"),
             layout: "vbox",
             layoutConfig: { align: "stretch" },
             border: false,
-            items: [this.syncBlockedBanner, {
+            items: [{
                 xtype: "panel", flex: 1, layout: "border", border: false,
                 items: [{ region: "west", width: 320, split: true, layout: "fit", border: false, items: [this.tree] },
                         this.filePanel]
@@ -4405,13 +4434,6 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
 
     clearAccount: function () {
         this.accountId = null;
-    },
-
-    setSyncRunning: function (running) {
-        if (this._syncRunning === running) return;
-        this._syncRunning = running;
-        this.syncBlockedBanner.setVisible(running);
-        this.doLayout();
     },
 
     reload: function () {
@@ -4453,6 +4475,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
                 var known = f.subfolders === null && old.subfolders !== undefined && old.subfolders !== null;
                 self._nodes[f.id] = { name: f.name, type: f.type, parent: id, icon: f.icon,
                                       files: known ? old.files : f.files,
+                                      size: f.size !== null && f.size !== undefined ? f.size : old.size,
                                       subfolders: known ? old.subfolders : f.subfolders,
                                       children: old.children || null, expanded: !!old.expanded,
                                       fileCache: old.fileCache };
@@ -4481,6 +4504,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
                     if (!n) return;
                     n.subfolders = info.subfolders;
                     if (info.files !== null) n.files = info.files;
+                    if (info.size !== null && info.size !== undefined) n.size = info.size;
                 });
                 self._render();
             }, 120000);
@@ -4832,7 +4856,8 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
                                 encodeURIComponent(this.accountId) + "&key=" + encodeURIComponent(n.icon)) +
                                 '" style="width:16px;height:16px;vertical-align:middle;margin-right:4px;border-radius:3px;" />'
                           : "📁 ";
-        var count = (!isRoot && n.files) ? Number(n.files).toLocaleString() : "";
+        // Total size of everything below (iCloud lists it with the folder)
+        var count = (!isRoot && n.size) ? SYNO.SDS.iCloudSync.Drive.fmtSize(n.size) : "";
         return '<span style="' + indent + 'font-size: 13px; line-height: 22px;' + (isRoot ? "font-weight:600;" : "") + '">' +
             arrow + icon + enc(r.get("name")) + '</span><span style="float: right; color: #999; font-size: 12px; line-height: 22px;">' +
             count + '</span>';
@@ -4935,10 +4960,6 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
 
     clearAccount: function () {
         this.accountId = null;
-    },
-
-    setSyncRunning: function (running) {
-        this.saveBtn.setDisabled(running);
     },
 
     load: function () {
