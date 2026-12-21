@@ -51,6 +51,8 @@ Switch on **iCloud Drive** on the account page, pick a target folder and tick th
 
 On the NAS, your iCloud Drive goes into `iCloud Drive/` and the app folders into `Apps/` inside the target folder — so a folder of yours named like an app (say `Pages`) never mixes with that app's folder. App folders cannot be renamed, moved or deleted from the NAS; deleting one there only sends the files in it to *Recently Deleted* (if deleting in iCloud is switched on).
 
+Choose another target folder later and iCloud Sync asks what to do with the files already synced: **Move** takes them along (on the same volume in an instant, otherwise copied with enough free space checked first) and nothing is downloaded again; **Redownload** starts the new folder from scratch.
+
 Start the first sync with *Sync now* on the **Status** tab. After that, iCloud Sync checks for changes every 5 minutes (1 minute to 1 hour, adjustable) through iCloud's change feed, so a check costs almost nothing when nothing has changed. Once a day it compares the whole selection.
 
 | Mode | What happens |

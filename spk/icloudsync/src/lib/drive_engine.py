@@ -355,6 +355,18 @@ def _run_locked(account_id, full):
                                "'iCloudSync'. Choose it again in the iCloud Drive tab — "
                                "permissions are granted automatically." % target)
 
+    # A new target folder chosen with "Move": bring the synced files over
+    # first. Until that is done nothing is synced, so a half-moved folder
+    # never reads as "deleted here".
+    manifest = DriveManifest(account_id)
+    try:
+        move_from = manifest.get("move_from")
+        if move_from:
+            if not _move_target(account_id, manifest, move_from, target, progress):
+                return progress
+    finally:
+        manifest.close()
+
     client = icloud_client.get_client(account_id, account["apple_id"])
     if not client.restore_session():
         if client.transient_error:
@@ -389,6 +401,108 @@ def _run_locked(account_id, full):
     return progress
 
 
+def _reflink_tree(src, dst):
+    """Copy a tree sharing the data blocks (btrfs, same volume). False if
+    that is not possible here; a partial copy is removed again."""
+    import shutil
+    import subprocess
+    try:
+        r = subprocess.run(["cp", "-a", "--reflink=always", src, dst], capture_output=True, timeout=3600)
+    except (OSError, subprocess.SubprocessError):
+        r = None
+    if r is not None and r.returncode == 0:
+        return True
+    shutil.rmtree(dst, ignore_errors=True)
+    return False
+
+
+def _move_target(account_id, m, old, new, progress):
+    """Move "iCloud Drive/" and "Apps/" from the old target to the new one.
+    Same volume: one rename each (another shared folder: a reflink copy,
+    just as quick). Otherwise, or if the new target already
+    holds such a folder: file by file (copy + delete across volumes),
+    skipping files that are there already — the sync compares those.
+    Stoppable and resumable. True when done."""
+    import shutil
+    progress.phase = "move"
+    tops = [(os.path.join(old, t), os.path.join(new, t)) for t in (DRIVE_DIR, APPS_DIR)]
+    try:
+        for src, dst in tops:
+            if os.path.isdir(src) and not os.path.lexists(dst):
+                try:
+                    os.rename(src, dst)
+                    LOGGER.info("iCloud Drive: moved %s -> %s", src, dst)
+                except OSError as e:
+                    if e.errno != errno.EXDEV:
+                        raise
+                    # Every shared folder is a btrfs subvolume of its own: no
+                    # rename between them, but a reflink copy on the same
+                    # volume is instant and takes no space
+                    if _reflink_tree(src, dst):
+                        shutil.rmtree(src, ignore_errors=True)
+                        LOGGER.info("iCloud Drive: moved %s -> %s (reflink copy)", src, dst)
+        files = [(os.path.join(dp, f), os.path.join(dst, os.path.relpath(dp, src), f))
+                 for src, dst in tops if os.path.isdir(src)
+                 for dp, _dn, fn in os.walk(src) for f in fn]
+        progress.files_total = len(files)
+        progress.bytes_total = sum(os.path.getsize(f) for f, _ in files if os.path.isfile(f))
+        progress.save()
+        if files and os.stat(old).st_dev != os.stat(new).st_dev:
+            st = os.statvfs(new)
+            if progress.bytes_total > st.f_bavail * st.f_frsize - SPACE_RESERVE:
+                _fail(progress, "Not enough free space in the new target folder to move the "
+                                "synced files (%s needed)" % _size(progress.bytes_total))
+                return False
+        for f, t in files:
+            if should_stop(account_id):
+                progress.status = "stopped"
+                break
+            size = os.path.getsize(f) if os.path.isfile(f) else 0
+            if not os.path.lexists(t) and not os.path.islink(f):
+                os.makedirs(os.path.dirname(t), exist_ok=True)
+                try:
+                    os.rename(f, t)
+                except OSError as e:
+                    if e.errno != errno.EXDEV:
+                        raise
+                    part = t + ".icloudsync-part"
+                    shutil.copy2(f, part)
+                    os.replace(part, t)
+                    os.remove(f)
+            progress.files_done += 1
+            progress.bytes_done += size
+            progress.current = os.path.relpath(t, new)
+            progress.save_throttled()
+        else:
+            # Done: what is left in the old place are empty folders, and
+            # files that were already in the new place (compared by the sync)
+            for src, _dst in tops:
+                for dp, _dn, _fn in os.walk(src, topdown=False):
+                    try:
+                        os.rmdir(dp)
+                    except OSError:
+                        pass
+            m.set("move_from", None)
+            LOGGER.info("iCloud Drive: synced files moved to the new target folder %s%s", new,
+                        " (%d one by one)" % len(files) if files else "")
+            progress.files_total = progress.files_done = progress.bytes_total = progress.bytes_done = 0
+            progress.phase = "scan"
+            progress.current = ""
+            progress.save()
+            return True
+    except OSError as e:
+        problem = {errno.ENOSPC: "full", errno.EDQUOT: "full", errno.EROFS: "readonly"}.get(e.errno)
+        LOGGER.error("Moving to the new target folder failed: %s", e)
+        _fail(progress, "Moving the synced files to the new target folder failed%s: %s"
+              % (" (volume full)" if problem == "full" else "", e))
+        return False
+    progress.finished_at = int(time.time())
+    progress.phase = ""
+    progress.save()
+    LOGGER.info("iCloud Drive: moving to the new target folder stopped, it continues with the next sync")
+    return False
+
+
 def poll(account_id):
     """True if a Drive run is due: changes in the feed, changes on the NAS
     (two-way mode), or a full scan."""
@@ -396,7 +510,7 @@ def poll(account_id):
     manifest = DriveManifest(account_id)
     try:
         token = manifest.get("sync_token")
-        if (not token or manifest.get("needs_full")
+        if (not token or manifest.get("needs_full") or manifest.get("move_from")
                 or time.time() - float(manifest.get("last_full", 0)) >= FULL_SCAN_SECONDS):
             return True
         # Failed downloads are retried hourly, not on every poll

@@ -348,7 +348,7 @@ SYNO.SDS.iCloudSync._showTargetMoveDialog = function (title, msg, onChoice) {
         title: title,
         msg: msg,
         level: "question",
-        width: 520,
+        width: 540, height: 360,
         buttons: [
             { text: SYNO.SDS.iCloudSync._T("dialog:btn_move"),       primary: true, choice: "move" },
             { text: SYNO.SDS.iCloudSync._T("dialog:btn_redownload"), choice: "clear" },
@@ -4282,6 +4282,11 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
             icon = "ics-icon-syncing"; title = T("overview:status_syncing");
             if (p.status === "starting") {
                 bar = SYNO.SDS.iCloudSync.progressHtml(0, T("overview:status_starting"));
+            } else if (p.phase === "move" && p.files_total) {
+                var mpct = p.bytes_total ? Math.min(100, Math.round((p.bytes_done || 0) * 100 / p.bytes_total))
+                                         : Math.round((p.files_done || 0) * 100 / p.files_total);
+                bar = SYNO.SDS.iCloudSync.progressHtml(mpct, mpct + "% — " + T("drive:phase_move",
+                    [p.files_done || 0, p.files_total]) + (p.current ? "<br>" + enc(p.current) : ""));
             } else if (p.phase === "upload" && p.upload_total) {
                 var upct = Math.min(100, Math.round((p.uploaded || 0) * 100 / p.upload_total));
                 bar = SYNO.SDS.iCloudSync.progressHtml(upct, upct + "% — " + T("drive:phase_upload",
@@ -5296,7 +5301,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
     },
 
     // Each part sends only its own fields; the handler keeps the others
-    save: function (confirmed) {
+    save: function (confirmed, targetAction) {
         var self = this, T = SYNO.SDS.iCloudSync._T;
         var values = this.part === "target"
             ? { target_dir: this.targetField.getValue(), remote_delete: this._field("drive_remote_delete").getValue() }
@@ -5317,11 +5322,20 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
             return;
         }
         this.saveBtn.setDisabled(true);
-        this.appWin.apiRequest("drive", {
-            action: "set", account_id: this.accountId,
-            settings: Ext.encode(values)
-        }, function (success, data, errMsg) {
+        var params = { action: "set", account_id: this.accountId, settings: Ext.encode(values) };
+        if (targetAction) params.target_action = targetAction;
+        this.appWin.apiRequest("drive", params, function (success, data, errMsg, errObj) {
             self.saveBtn.setDisabled(false);
+            if (!success && errObj && errObj.target_dir_changed) {
+                // Synced files in the old folder: move them or start over
+                // (the same choice as for the photo target)
+                var enc = Ext.util.Format.htmlEncode;
+                SYNO.SDS.iCloudSync._showTargetMoveDialog(T("settings:dialog_change_target_dir"),
+                    T("drive:msg_target_changed", [enc(errObj.old_target_dir || ""), enc(errObj.new_target_dir || ""),
+                                                   (errObj.manifest_total || 0).toLocaleString("de-DE")]),
+                    function (choice) { if (choice !== "cancel") self.save(true, choice); });
+                return;
+            }
             if (!success) {
                 SYNO.SDS.iCloudSync._showMsg(T("overview:status_error"),
                     Ext.util.Format.htmlEncode(errMsg || T("settings:error_save_failed")), "error");

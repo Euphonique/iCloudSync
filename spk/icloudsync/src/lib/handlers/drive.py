@@ -199,18 +199,48 @@ def _set(account_id, params):
     if not (new_target and old["target_dir"]):
         _save_drive(account_id, settings, old)
         return _get(account_id)
-    # A new target starts from scratch; files already there that match
-    # iCloud (size + date) are adopted, not downloaded again. The manifest
-    # is reset with the lock held, so no run works on it meanwhile.
+    # Synced files in the old folder: ask first (like the photo target),
+    # "move" takes them along, "clear" starts over in the new folder
+    from sync_engine import _resolve_target_dir
+    old_real = _resolve_target_dir(old["target_dir"], account_id)
+    new_real = _resolve_target_dir(target, account_id)
+    m = DriveManifest(account_id)
+    try:
+        synced = m.stats()["files"]
+    finally:
+        m.close()
+    action = params.getvalue("target_action", "").strip()
+    has_old = not old_real.startswith("__") and any(
+        os.path.isdir(os.path.join(old_real, d)) for d in (drive_engine.DRIVE_DIR, drive_engine.APPS_DIR))
+    if action not in ("move", "clear"):
+        if synced and has_old:
+            return {"success": False, "error": {
+                "code": 409, "message": "The target folder changed",
+                "target_dir_changed": True, "manifest_total": synced,
+                "old_target_dir": old["target_dir"], "new_target_dir": target}}
+        action = "clear"
+    if action == "move" and _overlaps(old_real, new_real):
+        return _err(402, "The new folder must not be inside the old one or contain it")
+    # The manifest changes with the lock held, so no run works on it meanwhile
     with drive_engine.paused(account_id) as ok:
         if not ok:
             return _err(304, "The running Drive sync did not stop in time — please try again")
         m = DriveManifest(account_id)
         try:
-            m.clear()
+            if action == "move":
+                # The paths in the manifest are relative to the target: they
+                # stay right once the files are moved (next run, first step)
+                m.set("move_from", old_real)
+            else:
+                # Start over; files already there that match iCloud are
+                # adopted, not downloaded again
+                m.clear()
         finally:
             m.close()
         config_manager.save_drive_settings(account_id, settings)
+    if action == "move":
+        account = config_manager.get_account(account_id) or {}
+        _start(account_id, account, False)
     return _get(account_id)
 
 
