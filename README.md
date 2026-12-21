@@ -1,6 +1,6 @@
 # A little christmas present for all of you. 🎄🎁♥️
 ## iCloud Sync is the successor of [iCloud Photo Sync](https://github.com/Euphonique/iCloudPhotoSync).
-Coming from there? See [Moving from iCloud Photo Sync](#moving-from-icloud-photo-sync).
+## Coming from there? See [Moving from iCloud Photo Sync](#moving-from-icloud-photo-sync).
 
 # Synology iCloud Sync
 A native Synology DSM 7.2 package that automatically mirrors your iCloud Photos and your iCloud Drive to your NAS — so your memories and files live on storage you own, not just on Apple's servers.
