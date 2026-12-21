@@ -6,7 +6,7 @@ Built with the [SynoCommunity/spksrc](https://github.com/SynoCommunity/spksrc) c
 
 <img width="1930" height="1006" alt="preview" src="https://github.com/user-attachments/assets/902c71a5-9366-49f4-99bb-5a91477d3e9d" />
 
-## Thanks for all the issue reports, commits and kind words. ♥️
+## A little christmas present for all of you. 🎄🎁
 
 iCloud Sync is the successor of [iCloud Photo Sync](https://github.com/Euphonique/iCloudPhotoSync). Coming from there? See [Moving from iCloud Photo Sync](#moving-from-icloud-photo-sync).
 
