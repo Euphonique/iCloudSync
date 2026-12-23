@@ -56,6 +56,12 @@ def content_tag(etag):
     return etag.split("::", 1)[1] if "::" in etag else etag
 
 
+def unlistable(item):
+    """Subfolders inside a folder shared with this Apple ID: drivews
+    answers HTTP 400 for them (even alone), so they are not synced."""
+    return (item.get("drivewsid") or "").startswith("FOLDER_IN_SHARED_FOLDER::")
+
+
 def folder_id(record_name):
     """CloudKit "directory/<id>" -> drivews folder id."""
     return "FOLDER::%s::%s" % (ZONE, record_name.split("/", 1)[1])
@@ -78,7 +84,14 @@ class DriveClient:
         self._dl = requests.Session()
 
     def _post(self, url, body):
-        r = self._session.post(url, params=self._params, data=json.dumps(body), timeout=(15, 120))
+        from pyicloud_ipd.exceptions import PyiCloudAPIResponseException, PyiCloudSessionExpiredException
+        try:
+            r = self._session.post(url, params=self._params, data=json.dumps(body), timeout=(15, 120))
+        except PyiCloudSessionExpiredException:
+            raise  # a sign-in problem, not one of this request
+        except PyiCloudAPIResponseException as e:
+            # The pyicloud session raises on most 4xx itself
+            raise DriveError("%s from %s" % (e, url.rsplit("/", 1)[-1]))
         if r.status_code >= 400:
             raise DriveError("HTTP %d from %s: %s" % (r.status_code, url.rsplit("/", 1)[-1], r.text[:200]))
         return r.json()
@@ -97,7 +110,7 @@ class DriveClient:
         listed. A folder that is gone or fails is left out — never returned
         as empty, which would read as "everything inside was deleted"."""
         out = {}
-        ids = list(ids)
+        ids = [f for f in ids if not unlistable({"drivewsid": f})]
         for i in range(0, len(ids), _LIST_BATCH):
             batch = ids[i:i + _LIST_BATCH]
             try:

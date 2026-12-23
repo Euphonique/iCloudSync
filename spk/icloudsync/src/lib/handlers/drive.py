@@ -415,7 +415,7 @@ def _list(account_id, account, parent):
     file "state": synced (local copy is current), pending (selected, not
     downloaded yet) or off (folder not selected).
     """
-    from drive_client import ROOT, content_tag, full_name
+    from drive_client import ROOT, content_tag, full_name, unlistable
     parent = parent or ROOT
 
     def read(client):
@@ -438,6 +438,8 @@ def _list(account_id, account, parent):
                            if it.get("type") in ("FOLDER", "APP_LIBRARY")})
         folders, files = [], []
         for it in folder["items"]:
+            if unlistable(it):
+                continue  # subfolder of a shared folder: cannot be read or synced yet
             if it.get("type") in ("FOLDER", "APP_LIBRARY"):
                 # fileCount counts all files below, directChildrenCount the
                 # direct entries: equal means (almost always) no subfolders.

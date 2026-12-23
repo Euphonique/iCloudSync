@@ -29,7 +29,7 @@ import config_manager
 import icloud_client
 import notifier
 from drive_client import (ROOT, ZONE, DriveClient, DownloadStopped, TokenExpired,
-                          content_tag, folder_id, full_name)
+                          content_tag, folder_id, full_name, unlistable)
 import drive_guard
 from drive_manifest import DriveManifest
 
@@ -818,7 +818,7 @@ class _DriveSync:
         Files: inside synced folders, or ticked themselves."""
         if item.get("type") in _FOLDER_TYPES:
             self.sel.parent[item["drivewsid"]] = parent
-            return self.sel.state(item["drivewsid"]) != SKIP
+            return self.sel.state(item["drivewsid"]) != SKIP and not unlistable(item)
         return self.sel.file_on(parent, item["docwsid"])
 
     def _scan(self, dirty):
@@ -851,11 +851,14 @@ class _DriveSync:
         old = m.all_folders()
         new = dict(old)
         seen_folders, seen_files, excluded = set(), {}, set()
+        shared_subs = []
         for fid, folder in listed.items():
             for it in _children(folder):
                 is_folder = it.get("type") in _FOLDER_TYPES
                 if not self._included(fid, it):
                     excluded.add(it["drivewsid"] if is_folder else it["docwsid"])
+                    if unlistable(it):
+                        shared_subs.append((it, fid))
                 elif is_folder:
                     seen_folders.add(it["drivewsid"])
                     new[it["drivewsid"]] = {"parent": fid, "name": full_name(it),
@@ -946,6 +949,13 @@ class _DriveSync:
             # The NAS copy stays; parked, so ticking it again later can tell
             # which side changed meanwhile
             m.park_file(row)
+        # Subfolders of shared folders cannot be listed: never synced, and
+        # parked so a NAS folder of the same name is not uploaded either
+        for it, fid in shared_subs:
+            if not m.parked(it["drivewsid"]):
+                LOGGER.info("Folder inside a shared folder skipped (not supported yet): %s/%s",
+                            new_path(fid) or "", full_name(it))
+                m.park_file({"docwsid": it["drivewsid"], "parent": fid, "name": full_name(it)})
         m.commit()
 
         # 5. downloads — replacing many synced files at once is held back
