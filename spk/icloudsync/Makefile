@@ -1,5 +1,5 @@
 SPK_NAME = icloudsync
-SPK_VERS = 1.0.1
+SPK_VERS = 1.0.2
 SPK_REV  = 1
 SPK_ICON = src/PACKAGE_ICON.PNG
 
@@ -10,7 +10,7 @@ UNSUPPORTED_ARCHS = $(OLD_PPC_ARCHS) $(ARMv5_ARCHS)
 MAINTAINER     = Pascal Pagel
 DESCRIPTION    = Automatically mirrors your iCloud photo library to a Synology NAS. Supports multi-account setups, incremental sync, album selection, HEIC conversion, and scheduled operation.
 DISPLAY_NAME   = iCloud Sync
-CHANGELOG      = iCloud Drive: subfolders of shared folders no longer stop the sync (#3).
+CHANGELOG      = Updated bundled libraries (security), symlink and local-network guards, empty Drive files.
 
 HOMEPAGE   = https://github.com/Euphonique/iCloudSync
 LICENSE    = MIT
