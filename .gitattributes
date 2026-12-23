@@ -5,3 +5,4 @@ Makefile  text eol=lf
 PLIST     text eol=lf
 privilege text eol=lf
 resource  text eol=lf
+*.patch   text eol=lf

@@ -63,7 +63,10 @@ find "$STAGE" \( -name "*.py" -o -name "*.cgi" -o -name "*.sh" -o -name "config"
 # ── 2. Create package.tgz ────────────────────────────────────────────────────
 
 echo "==> Creating package.tgz..."
-(cd "$STAGE" && tar czf "$BUILD_DIR/package.tgz" --owner=0 --group=0 .)
+# A checkout on a Windows drive shows every file as 777 in WSL, and chmod
+# there changes nothing: without --mode the NAS would get a package that
+# every local user can modify (code that runs with the Apple sessions)
+(cd "$STAGE" && tar czf "$BUILD_DIR/package.tgz" --owner=0 --group=0 --mode=go-w .)
 
 # ── 3. Generate scripts ─────────────────────────────────────────────────────
 
@@ -324,7 +327,7 @@ INFOEOF
 
 echo "==> Building ${PKG_NAME}-${PKG_VER}.spk ..."
 SPK_FILE="$OUT_DIR/${PKG_NAME}-${PKG_VER}.spk"
-(cd "$BUILD_DIR" && tar cf "$SPK_FILE" --owner=0 --group=0 \
+(cd "$BUILD_DIR" && tar cf "$SPK_FILE" --owner=0 --group=0 --mode=go-w \
     INFO package.tgz scripts conf \
     PACKAGE_ICON.PNG PACKAGE_ICON_256.PNG)
 

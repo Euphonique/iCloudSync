@@ -1,0 +1,347 @@
+diff -ruN a/requests/__version__.py b/requests/__version__.py
+--- a/requests/__version__.py	2026-12-23 18:41:04.903886100 +0100
++++ b/requests/__version__.py	2026-12-23 18:41:05.052925500 +0100
+@@ -1,3 +1,5 @@
++from __future__ import annotations  # Python 3.8 (iCloud Sync patch)
++
+ # .-. .-. .-. . . .-. .-. .-. .-.
+ # |(  |-  |.| | | |-  `-.  |  `-.
+ # ' ' `-' `-`.`-' `-' `-'  '  `-'
+diff -ruN a/requests/_internal_utils.py b/requests/_internal_utils.py
+--- a/requests/_internal_utils.py	2026-12-23 18:41:04.862884300 +0100
++++ b/requests/_internal_utils.py	2026-12-23 18:41:05.022921500 +0100
+@@ -6,6 +6,9 @@
+ which depend on extremely few external helpers (such as compat)
+ """
+ 
++from __future__ import annotations  # Python 3.8 (iCloud Sync patch)
++
++
+ import re
+ 
+ from .compat import builtin_str
+diff -ruN a/requests/_types.py b/requests/_types.py
+--- a/requests/_types.py	2026-12-23 18:41:04.864884300 +0100
++++ b/requests/_types.py	2026-12-23 18:41:05.063438000 +0100
+@@ -9,12 +9,14 @@
+ 
+ from __future__ import annotations
+ 
++import typing  # Python 3.8: runtime generics (iCloud Sync patch)
++
+ from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
+ from typing import (
+     TYPE_CHECKING,
+     Any,
+     Protocol,
+-    TypeAlias,
++
+     TypeVar,
+     runtime_checkable,
+ )
+@@ -35,8 +37,8 @@
+ 
+ 
+ # These are needed at runtime for default_hooks() return type
+-HookType: TypeAlias = Callable[["Response"], Any]
+-HooksInputType: TypeAlias = Mapping[str, Iterable[HookType] | HookType]
++HookType: TypeAlias = typing.Callable[["Response"], Any]
++HooksInputType: TypeAlias = typing.Mapping[str, typing.Union[typing.Iterable[HookType], HookType]]
+ 
+ 
+ def is_prepared(request: PreparedRequest) -> TypeIs[_ValidatedRequest]:
+diff -ruN a/requests/auth.py b/requests/auth.py
+--- a/requests/auth.py	2026-12-23 18:41:04.871884200 +0100
++++ b/requests/auth.py	2026-12-23 18:41:05.056926400 +0100
+@@ -176,7 +176,7 @@
+             def md5_utf8(x: str | bytes) -> str:
+                 if isinstance(x, str):
+                     x = x.encode("utf-8")
+-                return hashlib.md5(x, usedforsecurity=False).hexdigest()
++                return hashlib.md5(x).hexdigest()  # Python 3.8: no usedforsecurity (iCloud Sync patch)
+ 
+             hash_utf8 = md5_utf8
+         elif _algorithm == "SHA":
+@@ -184,7 +184,7 @@
+             def sha_utf8(x: str | bytes) -> str:
+                 if isinstance(x, str):
+                     x = x.encode("utf-8")
+-                return hashlib.sha1(x, usedforsecurity=False).hexdigest()
++                return hashlib.sha1(x).hexdigest()  # Python 3.8: no usedforsecurity (iCloud Sync patch)
+ 
+             hash_utf8 = sha_utf8
+         elif _algorithm == "SHA-256":
+@@ -192,7 +192,7 @@
+             def sha256_utf8(x: str | bytes) -> str:
+                 if isinstance(x, str):
+                     x = x.encode("utf-8")
+-                return hashlib.sha256(x, usedforsecurity=False).hexdigest()
++                return hashlib.sha256(x).hexdigest()  # Python 3.8: no usedforsecurity (iCloud Sync patch)
+ 
+             hash_utf8 = sha256_utf8
+         elif _algorithm == "SHA-512":
+@@ -200,7 +200,7 @@
+             def sha512_utf8(x: str | bytes) -> str:
+                 if isinstance(x, str):
+                     x = x.encode("utf-8")
+-                return hashlib.sha512(x, usedforsecurity=False).hexdigest()
++                return hashlib.sha512(x).hexdigest()  # Python 3.8: no usedforsecurity (iCloud Sync patch)
+ 
+             hash_utf8 = sha512_utf8
+ 
+@@ -234,7 +234,7 @@
+         s += time.ctime().encode("utf-8")
+         s += os.urandom(8)
+ 
+-        cnonce = hashlib.sha1(s, usedforsecurity=False).hexdigest()[:16]
++        cnonce = hashlib.sha1(s).hexdigest()[:16]  # Python 3.8: no usedforsecurity (iCloud Sync patch)
+         if _algorithm == "MD5-SESS":
+             HA1 = hash_utf8(f"{HA1}:{nonce}:{cnonce}")  # type: ignore[reportConstantRedefinition]  # RFC 2617 terminology
+ 
+diff -ruN a/requests/certs.py b/requests/certs.py
+--- a/requests/certs.py	2026-12-23 18:41:04.873386100 +0100
++++ b/requests/certs.py	2026-12-23 18:41:05.029423000 +0100
+@@ -12,6 +12,9 @@
+ packaged CA bundle.
+ """
+ 
++from __future__ import annotations  # Python 3.8 (iCloud Sync patch)
++
++
+ from certifi import where
+ 
+ if __name__ == "__main__":
+diff -ruN a/requests/cookies.py b/requests/cookies.py
+--- a/requests/cookies.py	2026-12-23 18:41:04.877884200 +0100
++++ b/requests/cookies.py	2026-12-23 18:41:05.059426600 +0100
+@@ -9,6 +9,8 @@
+ 
+ from __future__ import annotations
+ 
++import typing  # Python 3.8: runtime generics (iCloud Sync patch)
++
+ import calendar
+ import copy
+ import time
+@@ -188,7 +190,7 @@
+     """
+ 
+ 
+-class RequestsCookieJar(CookieJar, MutableMapping[str, str | None]):  # type: ignore[misc]
++class RequestsCookieJar(CookieJar, typing.MutableMapping[str, typing.Optional[str]]):  # type: ignore[misc]
+     """Compatibility class; is a http.cookiejar.CookieJar, but exposes a dict
+     interface.
+ 
+diff -ruN a/requests/help.py b/requests/help.py
+--- a/requests/help.py	2026-12-23 18:41:04.882385300 +0100
++++ b/requests/help.py	2026-12-23 18:41:05.035922400 +0100
+@@ -1,5 +1,8 @@
+ """Module containing bug report helper(s)."""
+ 
++from __future__ import annotations  # Python 3.8 (iCloud Sync patch)
++
++
+ # pyright: reportUnknownMemberType=false
+ 
+ import json
+diff -ruN a/requests/packages.py b/requests/packages.py
+--- a/requests/packages.py	2026-12-23 18:41:04.889385100 +0100
++++ b/requests/packages.py	2026-12-23 18:41:05.042423000 +0100
+@@ -1,3 +1,5 @@
++from __future__ import annotations  # Python 3.8 (iCloud Sync patch)
++
+ import sys
+ 
+ from .compat import chardet
+diff -ruN a/requests/status_codes.py b/requests/status_codes.py
+--- a/requests/status_codes.py	2026-12-23 18:41:04.894885400 +0100
++++ b/requests/status_codes.py	2026-12-23 18:41:05.047926100 +0100
+@@ -18,6 +18,9 @@
+ ``codes.okay`` all correspond to the HTTP status code 200.
+ """
+ 
++from __future__ import annotations  # Python 3.8 (iCloud Sync patch)
++
++
+ from .structures import LookupDict
+ 
+ _codes = {
+diff -ruN a/requests/structures.py b/requests/structures.py
+--- a/requests/structures.py	2026-12-23 18:41:04.897396500 +0100
++++ b/requests/structures.py	2026-12-23 18:41:05.061435600 +0100
+@@ -7,6 +7,8 @@
+ 
+ from __future__ import annotations
+ 
++import typing  # Python 3.8: runtime generics (iCloud Sync patch)
++
+ from collections import OrderedDict
+ from collections.abc import Iterable, Iterator, Mapping
+ from typing import Any, Generic, TypeVar, overload
+@@ -17,7 +19,7 @@
+ _D = TypeVar("_D")
+ 
+ 
+-class CaseInsensitiveDict(MutableMapping[str, _VT], Generic[_VT]):
++class CaseInsensitiveDict(typing.MutableMapping[str, _VT], Generic[_VT]):
+     """A case-insensitive ``dict``-like object.
+ 
+     Implements all methods and operations of
+@@ -93,7 +95,7 @@
+         return str(dict(self.items()))
+ 
+ 
+-class LookupDict(dict[str, _VT]):
++class LookupDict(typing.Dict[str, _VT]):
+     """Dictionary lookup object."""
+ 
+     name: Any
+diff -ruN a/urllib3/_base_connection.py b/urllib3/_base_connection.py
+--- a/urllib3/_base_connection.py	2026-12-23 18:41:04.856374500 +0100
++++ b/urllib3/_base_connection.py	2026-12-23 18:41:05.015422700 +0100
+@@ -7,7 +7,7 @@
+ from .util.url import Url
+ 
+ _TYPE_BODY = typing.Union[
+-    bytes, typing.IO[typing.Any], typing.Iterable[bytes | str], str
++    bytes, typing.IO[typing.Any], typing.Iterable[typing.Union[bytes, str]], str
+ ]
+ 
+ 
+diff -ruN a/urllib3/_collections.py b/urllib3/_collections.py
+--- a/urllib3/_collections.py	2026-12-23 18:41:04.824373200 +0100
++++ b/urllib3/_collections.py	2026-12-23 18:41:05.010920700 +0100
+@@ -31,7 +31,7 @@
+ ValidHTTPHeaderSource = typing.Union[
+     "HTTPHeaderDict",
+     typing.Mapping[str, str],
+-    typing.Iterable[tuple[str, str]],
++    typing.Iterable[typing.Tuple[str, str]],
+     "HasGettableStringKeys",
+ ]
+ 
+@@ -53,7 +53,7 @@
+         # Similarly to Mapping, full runtime checking of the contents of an Iterable is
+         # expensive, so for the purposes of typechecking, we assume that any Iterable
+         # is the right shape.
+-        return typing.cast(typing.Iterable[tuple[str, str]], potential)
++        return typing.cast(typing.Iterable[typing.Tuple[str, str]], potential)
+     elif hasattr(potential, "keys") and hasattr(potential, "__getitem__"):
+         return typing.cast("HasGettableStringKeys", potential)
+     else:
+@@ -154,7 +154,7 @@
+             return set(self._container.keys())
+ 
+ 
+-class HTTPHeaderDictItemView(set[tuple[str, str]]):
++class HTTPHeaderDictItemView(typing.Set[typing.Tuple[str, str]]):
+     """
+     HTTPHeaderDict is unusual for a Mapping[str, str] in that it has two modes of
+     address.
+diff -ruN a/urllib3/_request_methods.py b/urllib3/_request_methods.py
+--- a/urllib3/_request_methods.py	2026-12-23 18:41:04.817873800 +0100
++++ b/urllib3/_request_methods.py	2026-12-23 18:41:05.013421300 +0100
+@@ -12,7 +12,7 @@
+ __all__ = ["RequestMethods"]
+ 
+ _TYPE_ENCODE_URL_FIELDS = typing.Union[
+-    typing.Sequence[tuple[str, typing.Union[str, bytes]]],
++    typing.Sequence[typing.Tuple[str, typing.Union[str, bytes]]],
+     typing.Mapping[str, typing.Union[str, bytes]],
+ ]
+ 
+diff -ruN a/urllib3/exceptions.py b/urllib3/exceptions.py
+--- a/urllib3/exceptions.py	2026-12-23 18:41:04.834371800 +0100
++++ b/urllib3/exceptions.py	2026-12-23 18:41:05.017421400 +0100
+@@ -23,7 +23,7 @@
+     """Base warning used by this module."""
+ 
+ 
+-_TYPE_REDUCE_RESULT = tuple[typing.Callable[..., object], tuple[object, ...]]
++_TYPE_REDUCE_RESULT = typing.Tuple[typing.Callable[..., object], typing.Tuple[object, ...]]
+ 
+ 
+ class PoolError(HTTPError):
+diff -ruN a/urllib3/fields.py b/urllib3/fields.py
+--- a/urllib3/fields.py	2026-12-23 18:41:04.814374100 +0100
++++ b/urllib3/fields.py	2026-12-23 18:41:05.020422200 +0100
+@@ -7,8 +7,8 @@
+ _TYPE_FIELD_VALUE = typing.Union[str, bytes]
+ _TYPE_FIELD_VALUE_TUPLE = typing.Union[
+     _TYPE_FIELD_VALUE,
+-    tuple[str, _TYPE_FIELD_VALUE],
+-    tuple[str, _TYPE_FIELD_VALUE, str],
++    typing.Tuple[str, _TYPE_FIELD_VALUE],
++    typing.Tuple[str, _TYPE_FIELD_VALUE, str],
+ ]
+ 
+ 
+diff -ruN a/urllib3/filepost.py b/urllib3/filepost.py
+--- a/urllib3/filepost.py	2026-12-23 18:41:04.821873200 +0100
++++ b/urllib3/filepost.py	2026-12-23 18:41:05.008421000 +0100
+@@ -11,7 +11,7 @@
+ writer = codecs.lookup("utf-8")[3]
+ 
+ _TYPE_FIELDS_SEQUENCE = typing.Sequence[
+-    typing.Union[tuple[str, _TYPE_FIELD_VALUE_TUPLE], RequestField]
++    typing.Union[typing.Tuple[str, _TYPE_FIELD_VALUE_TUPLE], RequestField]
+ ]
+ _TYPE_FIELDS = typing.Union[
+     _TYPE_FIELDS_SEQUENCE,
+diff -ruN a/urllib3/util/connection.py b/urllib3/util/connection.py
+--- a/urllib3/util/connection.py	2026-12-23 18:41:04.787849700 +0100
++++ b/urllib3/util/connection.py	2026-12-23 18:41:04.956890200 +0100
+@@ -6,7 +6,7 @@
+ from ..exceptions import LocationParseError
+ from .timeout import _DEFAULT_TIMEOUT, _TYPE_TIMEOUT
+ 
+-_TYPE_SOCKET_OPTIONS = list[tuple[int, int, typing.Union[int, bytes]]]
++_TYPE_SOCKET_OPTIONS = typing.List[typing.Tuple[int, int, typing.Union[int, bytes]]]
+ 
+ if typing.TYPE_CHECKING:
+     from .._base_connection import BaseHTTPConnection
+diff -ruN a/urllib3/util/ssl_.py b/urllib3/util/ssl_.py
+--- a/urllib3/util/ssl_.py	2026-12-23 18:41:04.790349500 +0100
++++ b/urllib3/util/ssl_.py	2026-12-23 18:41:04.959391700 +0100
+@@ -19,7 +19,7 @@
+ IS_PYOPENSSL = False
+ ALPN_PROTOCOLS = ["http/1.1"]
+ 
+-_TYPE_VERSION_INFO = tuple[int, int, int, str, int]
++_TYPE_VERSION_INFO = typing.Tuple[int, int, int, str, int]
+ 
+ # Maps the length of a digest to a possible hash function producing this digest
+ HASHFUNC_MAP = {
+@@ -63,8 +63,6 @@
+         OPENSSL_VERSION,
+         PROTOCOL_TLS,
+         PROTOCOL_TLS_CLIENT,
+-        VERIFY_X509_PARTIAL_CHAIN,
+-        VERIFY_X509_STRICT,
+         OP_NO_SSLv2,
+         OP_NO_SSLv3,
+         SSLContext,
+@@ -72,6 +70,9 @@
+     )
+ 
+     PROTOCOL_SSLv23 = PROTOCOL_TLS
++    # Python 3.8: the ssl module names these flags only from 3.10 on (iCloud Sync patch)
++    VERIFY_X509_PARTIAL_CHAIN = getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0x80000)
++    VERIFY_X509_STRICT = getattr(ssl, "VERIFY_X509_STRICT", 0x20)
+ 
+     # Setting SSLContext.hostname_checks_common_name = False didn't work with
+     # LibreSSL, check details in the used function.
+diff -ruN a/urllib3/util/ssl_match_hostname.py b/urllib3/util/ssl_match_hostname.py
+--- a/urllib3/util/ssl_match_hostname.py	2026-12-23 18:41:04.804371900 +0100
++++ b/urllib3/util/ssl_match_hostname.py	2026-12-23 18:41:04.961900200 +0100
+@@ -112,7 +112,9 @@
+         )
+ 
+     try:
+-        host_ip = ipaddress.ip_address(hostname)
++        # Python 3.8 cannot parse an IPv6 zone id ("::1%eth0"); it is not
++        # part of the compared bytes anyway (iCloud Sync patch)
++        host_ip = ipaddress.ip_address(hostname.split("%", 1)[0] if ":" in hostname else hostname)
+     except ValueError:
+         # Not an IP address (common case)
+         host_ip = None

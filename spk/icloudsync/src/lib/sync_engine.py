@@ -168,6 +168,10 @@ def _makedirs_safe(path, mode=0o755):
         if not os.path.isdir(current):
             try:
                 os.mkdir(current, mode)
+            except FileExistsError:
+                # A parallel download created it a moment ago
+                if not os.path.isdir(current) or os.path.islink(current):
+                    raise
             except OSError as e:
                 if _is_disk_full_error(e):
                     raise _DiskFullError(str(e)) from e
