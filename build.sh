@@ -3,7 +3,7 @@
 set -euo pipefail
 
 PKG_NAME="iCloudSync"
-PKG_VER="1.0.0"
+PKG_VER="1.0.1"
 PKG_REV="1"
 DISPLAY_NAME="iCloud Sync"
 DESCRIPTION="Automatically mirrors your iCloud photo library to a Synology NAS."
