@@ -19,6 +19,7 @@ import requests
 
 import config_manager
 import icloud_client
+import path_guard
 import sync_manifest
 import heic_converter
 
@@ -396,8 +397,8 @@ def _resolve_conflict(path, config, synced_this_run=None, dir_cache=None,
     return None
 
 
-def _download_file(url, dest_path, session=None):
-    """Download a file from URL to dest_path.
+def _download_file(url, dest_path, root, session=None):
+    """Download a file from URL to dest_path, which must lie inside root.
 
     Writes to dest_path + ".part" first, then atomically renames on success.
     A partial download therefore can never be mistaken for a complete file
@@ -406,6 +407,7 @@ def _download_file(url, dest_path, session=None):
     Raises _DiskFullError immediately on ENOSPC/EDQUOT (no retry).
     """
     dest_dir = os.path.dirname(dest_path)
+    path_guard.check_parent(root, dest_path)
     _makedirs_safe(dest_dir)
     # Ensure directories are world-readable so DSM File Station can see them
     try:
@@ -424,6 +426,8 @@ def _download_file(url, dest_path, session=None):
             if r.status_code == 410:
                 raise _UrlExpiredError("410 Gone for url: %s" % url)
             r.raise_for_status()
+            path_guard.check_parent(root, tmp_path)
+            path_guard.drop_link(tmp_path)
             with open(tmp_path, "wb") as f:
                 for chunk in r.iter_content(chunk_size=65536):
                     if chunk:
@@ -433,6 +437,7 @@ def _download_file(url, dest_path, session=None):
                     os.fsync(f.fileno())
                 except OSError:
                     pass
+            path_guard.check(root, tmp_path)
             os.chmod(tmp_path, 0o644)
             os.replace(tmp_path, dest_path)
             return True
@@ -459,7 +464,7 @@ def _download_file(url, dest_path, session=None):
     return False
 
 
-def _apply_photo_date(path, created_ms, current_mtime=None):
+def _apply_photo_date(path, created_ms, root, current_mtime=None):
     """Set a file's mtime to the photo's iCloud date.
 
     Photos without EXIF date (screenshots, WhatsApp images) otherwise show
@@ -472,6 +477,7 @@ def _apply_photo_date(path, created_ms, current_mtime=None):
     if current_mtime is not None and abs(current_mtime - ts) < 1:
         return False
     try:
+        path_guard.check(root, path)
         os.utime(path, (ts, ts))
         return True
     except OSError as e:
@@ -490,6 +496,7 @@ def _writable(path):
     try:
         os.makedirs(path, exist_ok=True)
         probe = os.path.join(path, ".icloudphotos_write_test")
+        path_guard.drop_link(probe)
         with open(probe, "w") as f:
             f.write("ok")
         os.remove(probe)
@@ -1321,6 +1328,7 @@ class _ImmichUploader:
             batch = []
             for row in rows[i:i + 100]:
                 try:
+                    path_guard.check(self.target_dir, row["local_path"])
                     if os.path.getsize(row["local_path"]) == 0:
                         raise OSError("empty file")
                     batch.append((row, self.ic.sha1_file(row["local_path"])))
@@ -1348,6 +1356,7 @@ class _ImmichUploader:
             video = record_id + sync_manifest.LIVE_SUFFIX
             live_id = sync_manifest.immich_asset_ids(self.account_id, [video]).get(video)
         try:
+            path_guard.check(self.target_dir, row["local_path"])
             asset_id, status = self.client.upload(
                 row["local_path"], row["filename"], row["created"], sha, live_video_id=live_id)
         except self.ic.ImmichError as e:
@@ -1640,7 +1649,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                     pass
                 else:
                     # Same date fix as for the still image (#91)
-                    if _apply_photo_date(vpath, vid.created, mtime):
+                    if _apply_photo_date(vpath, vid.created, target_dir, mtime):
                         progress.files_changed += 1
                     return  # already synced
             if _in_immich(vid.manifest_id, vid.checksum):
@@ -1663,6 +1672,8 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                 existing = sync_manifest.find_any_synced_path(account_id, vid.manifest_id)
                 if existing and existing != vpath and not os.path.lexists(vpath):
                     try:
+                        path_guard.check(target_dir, existing)
+                        path_guard.check_parent(target_dir, vpath)
                         os.link(existing, vpath)
                         if sync_manifest.mark_synced(
                                 account_id, vid.manifest_id, album_name,
@@ -1704,7 +1715,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                         LOGGER.debug("Skipped (dedup): %s in %s", photo.filename, album_name)
                         # Files synced before #91 still carry the download
                         # day as their date
-                        if _apply_photo_date(existing_path, photo.created, _mtime):
+                        if _apply_photo_date(existing_path, photo.created, target_dir, _mtime):
                             progress.files_changed += 1
                         # Don't increment skipped_photos — these are already
                         # counted in the manifest pre-seed at sync start.
@@ -1806,6 +1817,8 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                         link_path = os.path.splitext(final_path)[0] + link_ext
                 if existing and existing != link_path:
                     try:
+                        path_guard.check(target_dir, existing)
+                        path_guard.check_parent(target_dir, link_path)
                         os.makedirs(os.path.dirname(link_path), exist_ok=True)
                         try:
                             os.chmod(os.path.dirname(link_path), 0o755)
@@ -1882,7 +1895,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
             if expiry and expiry < int(time.time()):
                 return (photo, fname, fpath, False, False, True, False)
             try:
-                ok = _download_file(url, fpath, session=session)
+                ok = _download_file(url, fpath, target_dir, session=session)
             except _UrlExpiredError:
                 return (photo, fname, fpath, False, False, True, False)
             except _DiskFullError:
@@ -1894,12 +1907,14 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                 return (photo, fname, fpath, False, False, False, False)
             if not ok:
                 return (photo, fname, fpath, False, False, False, False)
-            _apply_photo_date(fpath, photo.created)
+            _apply_photo_date(fpath, photo.created, target_dir)
             if formats in ("jpg_only", "both") and heic_converter.is_heic(fname):
                 if heic_converter.can_convert():
+                    # The converter would write through a link of that name
+                    path_guard.drop_link(os.path.splitext(fpath)[0] + ".jpg")
                     jpg_path = heic_converter.convert_to_jpg(fpath, quality=jpg_quality)
                     if jpg_path:
-                        _apply_photo_date(jpg_path, photo.created)
+                        _apply_photo_date(jpg_path, photo.created, target_dir)
                         if formats == "jpg_only":
                             try:
                                 os.remove(fpath)

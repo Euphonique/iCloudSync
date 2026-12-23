@@ -14,6 +14,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 import config_manager
+import net_guard
 import notifier
 
 
@@ -111,14 +112,18 @@ def _test(params):
     if error:
         return {"success": False, "error": {"code": 402, "message": error}}
     title, message = notifier.render("test_title", "test_msg")
+    import users
+    user = users.current()
     try:
         if channel == "email":
             password = new_password if new_password else notifier.smtp_password(settings["email"])
-            notifier.send_email(settings["email"], title, message, password=password)
+            notifier.send_email(settings["email"], title, message, user, password=password)
         elif channel == "webhook":
-            notifier.send_webhook(settings["webhook"], title, message, event="test")
+            notifier.send_webhook(settings["webhook"], title, message, user, event="test")
         else:
             return {"success": False, "error": {"code": 101, "message": "Unknown channel"}}
+    except net_guard.NotAllowed as e:
+        return {"success": False, "error": {"code": 403, "message": str(e)}}
     except Exception as e:
         return {"success": False, "error": {"code": 500, "message": "%s: %s" % (type(e).__name__, e)}}
     return {"success": True, "data": {}}

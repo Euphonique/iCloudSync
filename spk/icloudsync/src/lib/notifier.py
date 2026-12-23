@@ -35,6 +35,8 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
 import config_manager
+import net_guard
+import users
 
 LOGGER = logging.getLogger("notifier")
 
@@ -188,8 +190,9 @@ def _send_desktop(title_key, msg_key, args, user=""):
     return True
 
 
-def send_email(email_cfg, subject, body, password=None):
-    """Send a plain-text mail. Raises on any SMTP/network error."""
+def send_email(email_cfg, subject, body, user, password=None):
+    """Send a plain-text mail with this user's rights (net_guard). Raises on
+    any SMTP/network error."""
     recipients = [r.strip() for r in re.split(r"[,;\s]+", email_cfg.get("recipients", "")) if r.strip()]
     if not email_cfg.get("host") or not recipients:
         raise ValueError("SMTP server and recipient are required")
@@ -210,10 +213,12 @@ def send_email(email_cfg, subject, body, password=None):
     port = int(email_cfg.get("port") or 0)
     security = email_cfg.get("security", "starttls")
     context = ssl.create_default_context()
+    admin = users.is_admin(user)
     if security == "ssl":
-        server = smtplib.SMTP_SSL(host, port or 465, timeout=HTTP_TIMEOUT, context=context)
+        server = (smtplib.SMTP_SSL if admin else net_guard.PublicSMTP_SSL)(
+            host, port or 465, timeout=HTTP_TIMEOUT, context=context)
     else:
-        server = smtplib.SMTP(host, port or 587, timeout=HTTP_TIMEOUT)
+        server = (smtplib.SMTP if admin else net_guard.PublicSMTP)(host, port or 587, timeout=HTTP_TIMEOUT)
     try:
         if security == "starttls":
             server.starttls(context=context)
@@ -227,32 +232,34 @@ def send_email(email_cfg, subject, body, password=None):
             pass
 
 
-def send_webhook(webhook_cfg, title, message, event="", apple_id=""):
-    """POST the notification to the configured URL. Raises on failure."""
+def send_webhook(webhook_cfg, title, message, user, event="", apple_id=""):
+    """POST the notification to the configured URL with this user's rights
+    (net_guard). Raises on failure, never with the server's answer."""
     import requests
 
     url = webhook_cfg.get("url", "")
     if not re.match(r"^https?://", url):
         raise ValueError("Webhook URL must start with http:// or https://")
+    http = requests.Session() if users.is_admin(user) else net_guard.public_session()
     fmt = webhook_cfg.get("format", "json")
     if fmt == "ntfy":
         # HTTP headers are latin-1; ntfy decodes RFC 2047 encoded words.
         encoded_title = "=?UTF-8?B?%s?=" % base64.b64encode(title.encode("utf-8")).decode("ascii")
-        resp = requests.post(url, data=message.encode("utf-8"), timeout=HTTP_TIMEOUT,
-                             headers={"Title": encoded_title, "Tags": "cloud"})
+        resp = http.post(url, data=message.encode("utf-8"), timeout=HTTP_TIMEOUT, allow_redirects=False,
+                         headers={"Title": encoded_title, "Tags": "cloud"})
     elif fmt == "discord":
-        resp = requests.post(url, json={"content": "**%s**\n%s" % (title, message)},
-                             timeout=HTTP_TIMEOUT)
+        resp = http.post(url, json={"content": "**%s**\n%s" % (title, message)}, allow_redirects=False,
+                         timeout=HTTP_TIMEOUT)
     else:
-        resp = requests.post(url, timeout=HTTP_TIMEOUT, json={
+        resp = http.post(url, timeout=HTTP_TIMEOUT, allow_redirects=False, json={
             "title": title,
             "message": message,
             "event": event,
             "apple_id": apple_id,
             "hostname": socket.gethostname(),
         })
-    if resp.status_code >= 400:
-        raise RuntimeError("HTTP %d: %s" % (resp.status_code, resp.text[:200]))
+    if resp.status_code >= 300:
+        raise RuntimeError("HTTP %d" % resp.status_code)
 
 
 def _send_external(kind, title_key, msg_key, args, apple_id, user):
@@ -263,13 +270,13 @@ def _send_external(kind, title_key, msg_key, args, apple_id, user):
     title, message = render(title_key, msg_key, args)
     if settings["email"]["enabled"]:
         try:
-            send_email(settings["email"], title, message)
+            send_email(settings["email"], title, message, user)
             LOGGER.warning("Sent %s notification by email", kind)
         except Exception as e:
             LOGGER.error("Email notification (%s) failed: %s", kind, e)
     if settings["webhook"]["enabled"]:
         try:
-            send_webhook(settings["webhook"], title, message, event=kind, apple_id=apple_id)
+            send_webhook(settings["webhook"], title, message, user, event=kind, apple_id=apple_id)
             LOGGER.warning("Sent %s notification by webhook", kind)
         except Exception as e:
             LOGGER.error("Webhook notification (%s) failed: %s", kind, e)

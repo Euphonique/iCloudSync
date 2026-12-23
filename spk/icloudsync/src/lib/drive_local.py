@@ -21,6 +21,7 @@ import time
 
 import config_manager
 import notifier
+import path_guard
 from drive_client import ROOT, DriveError, content_tag, full_name
 
 LOGGER = logging.getLogger("drive_local")
@@ -122,6 +123,10 @@ def scan(m, sel, target, dry=False):
         if rel is None:
             continue
         d = os.path.join(target, rel) if rel else target
+        if not path_guard.inside(target, d):
+            # A link in the place of a synced folder: its files are not ours
+            LOGGER.warning("Not compared, leads out of the target folder: %s", rel)
+            continue
         try:
             entries = list(os.scandir(d))
             dir_ino = os.stat(d).st_ino
@@ -649,6 +654,7 @@ class LocalSync:
         self.p.current = rel
         self.p.save_throttled()
         try:
+            path_guard.check(self.target, path)
             self.drive.upload(path, self._folder_docwsid(fid), name, doc_id=doc_id, allow_conflict=False)
         except DriveError as e:
             if "UNIQUE" in str(e) or "CONFLICT" in str(e).upper():

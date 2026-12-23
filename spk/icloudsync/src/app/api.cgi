@@ -88,18 +88,42 @@ def respond(success, data=None, error=None, total=None):
 
 
 def _is_icloud_url(url):
-    """Validate that url points to an Apple iCloud content domain."""
+    """Validate that url points to an Apple iCloud content domain (HTTPS).
+
+    Whoever fetches it must not follow redirects: they could lead anywhere.
+    """
     try:
         parsed = urllib.parse.urlparse(url)
         host = (parsed.hostname or "").lower()
         # China accounts are served from icloud-content.com.cn
         return (
-            parsed.scheme in ("http", "https")
+            parsed.scheme == "https"
             and any(host == d or host.endswith("." + d)
                     for d in ("icloud-content.com", "icloud-content.com.cn"))
         )
     except Exception:
         return False
+
+
+def _image_type(data):
+    """Media type of a picture, judged by its first bytes, or None.
+
+    The browser shows this answer as part of the app. What the other server
+    calls it does not count: an HTML page or an SVG could run scripts here.
+    """
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[4:8] == b"ftyp":
+        return "image/avif" if data[8:12] in (b"avif", b"avis") else "image/heic"
+    if data[:4] in (b"II*\0", b"MM\0*"):
+        return "image/tiff"
+    return None
 
 
 def proxy_thumb():
@@ -115,8 +139,10 @@ def proxy_thumb():
 
     import requests
     try:
-        r = requests.get(url, timeout=15)
-        ct = r.headers.get("Content-Type", "image/jpeg")
+        r = requests.get(url, timeout=15, allow_redirects=False)
+        ct = _image_type(r.content) if r.status_code == 200 else None
+        if not ct:
+            raise ValueError("not an image")
         sys.stdout.buffer.write(("Content-Type: %s\r\n" % ct).encode())
         sys.stdout.buffer.write(("Content-Length: %d\r\n" % len(r.content)).encode())
         sys.stdout.buffer.write(("Cache-Control: public, max-age=86400\r\n").encode())
@@ -152,7 +178,9 @@ def download_photo():
 
     import requests
     try:
-        r = requests.get(url, timeout=60, stream=True)
+        r = requests.get(url, timeout=60, stream=True, allow_redirects=False)
+        if r.status_code != 200:
+            raise ValueError("HTTP %d" % r.status_code)
         ct = r.headers.get("Content-Type", "application/octet-stream")
         cl = r.headers.get("Content-Length")
         sys.stdout.buffer.write(("Content-Type: %s\r\n" % ct).encode())
@@ -212,7 +240,7 @@ def download_zip(raw_body):
                 else:
                     name = "%s_%d" % (raw_name, n)
             try:
-                resp = requests.get(it["url"], timeout=60)
+                resp = requests.get(it["url"], timeout=60, allow_redirects=False)
                 if resp.status_code != 200:
                     failed.append(raw_name)
                     continue

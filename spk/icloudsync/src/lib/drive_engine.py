@@ -28,6 +28,7 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 import config_manager
 import icloud_client
 import notifier
+import path_guard
 from drive_client import (ROOT, ZONE, DriveClient, DownloadStopped, TokenExpired,
                           content_tag, folder_id, full_name, unlistable)
 import drive_guard
@@ -262,13 +263,14 @@ def _iso_ts(value):
 
 def _join(base, rel):
     """base/rel, refusing anything that leaves base. iCloud names may hold
-    any character except "/" (probed), so only traversal needs a guard."""
+    any character except "/" (probed), so only traversal needs a guard — and
+    links on the NAS that lead out of base."""
     if not rel:
         return base
     parts = rel.split("/")
     if any(p in ("", ".", "..") for p in parts):
         raise ValueError("Unsafe path %r" % rel)
-    return os.path.join(base, *parts)
+    return path_guard.check_parent(base, os.path.join(base, *parts))
 
 
 def _unique(path):
@@ -432,6 +434,8 @@ def _move_target(account_id, m, old, new, progress):
     progress.phase = "move"
     tops = [(os.path.join(old, t), os.path.join(new, t)) for t in (DRIVE_DIR, APPS_DIR)]
     try:
+        for path in (p for pair in tops for p in pair):
+            path_guard.check(os.path.dirname(path), path)
         for src, dst in tops:
             if os.path.isdir(src) and not os.path.lexists(dst):
                 try:
@@ -464,6 +468,7 @@ def _move_target(account_id, m, old, new, progress):
                 break
             size = os.path.getsize(f) if os.path.isfile(f) else 0
             if not os.path.lexists(t) and not os.path.islink(f):
+                path_guard.check_parent(new, t)
                 os.makedirs(os.path.dirname(t), exist_ok=True)
                 try:
                     os.rename(f, t)
@@ -1032,8 +1037,8 @@ class _DriveSync:
 
     def _move_folder(self, f, cur, dst_rel, info):
         src_rel = cur[f]
-        src, dst = _join(self.target, src_rel), _join(self.target, dst_rel)
         try:
+            src, dst = _join(self.target, src_rel), _join(self.target, dst_rel)
             if os.path.isdir(src) and not os.path.lexists(dst):
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 os.rename(src, dst)
@@ -1054,7 +1059,11 @@ class _DriveSync:
         self.m.put_folder(f, info["docwsid"], info["parent"], info["name"], info.get("kind"))
 
     def _move_file(self, src_rel, dst_rel):
-        src, dst = _join(self.target, src_rel), _join(self.target, dst_rel)
+        try:
+            src, dst = _join(self.target, src_rel), _join(self.target, dst_rel)
+        except ValueError as e:
+            LOGGER.error("Could not move %s -> %s: %s", src_rel, dst_rel, e)
+            return False
         if not os.path.lexists(src):
             return True  # nothing local to move (deleted here or moved already)
         if os.path.lexists(dst):
@@ -1110,8 +1119,12 @@ class _DriveSync:
             rel = cur.get(f)
             if rel is None:
                 continue
-            path = _join(self.target, rel)
-            if keep or not os.path.isdir(path):
+            try:
+                path = _join(self.target, rel)
+            except ValueError as e:
+                LOGGER.warning("Deleted in iCloud, kept here: %s: %s", rel, e)
+                continue
+            if keep or not os.path.isdir(path) or os.path.islink(path):
                 continue
             # Only files we synced and nobody changed may go; anything else
             # in the folder (local files, conflict copies, edits) stays
@@ -1121,7 +1134,10 @@ class _DriveSync:
                 if sub_rel is None:
                     continue
                 for r in m.files_in(sub):
-                    fp = _join(self.target, sub_rel + "/" + r["name"])
+                    try:
+                        fp = _join(self.target, sub_rel + "/" + r["name"])
+                    except ValueError:
+                        continue  # not counted as ours: the folder stays
                     if os.path.lexists(fp) and self._local_unchanged(fp, r):
                         ours.add(fp)
             local = {os.path.join(dp, n) for dp, _dn, fn in os.walk(path) for n in fn}
@@ -1138,8 +1154,12 @@ class _DriveSync:
             parent_rel = cur.get(row["parent"])
             if parent_rel is not None and row["parent"] not in removed:
                 rel = parent_rel + "/" + row["name"] if parent_rel else row["name"]
-                path = _join(self.target, rel)
-                if keep or not os.path.lexists(path):
+                try:
+                    path = _join(self.target, rel)
+                except ValueError as e:
+                    LOGGER.warning("Deleted in iCloud, kept here: %s: %s", rel, e)
+                    path = None
+                if keep or not path or not os.path.lexists(path):
                     pass
                 elif not self._local_unchanged(path, row):
                     LOGGER.warning("Deleted in iCloud but changed here, kept: %s", rel)
@@ -1156,11 +1176,14 @@ class _DriveSync:
         share = _share_root(self.target)
         if share and os.path.isdir(os.path.join(share, "#recycle")):
             inside = os.path.relpath(os.path.realpath(path), share)
-            dst = os.path.join(share, "#recycle", inside)
+            trash = os.path.join(share, "#recycle")
+            dst = os.path.join(trash, inside)
         else:
+            trash = self.target
             dst = os.path.join(self.target, TRASH_DIR, time.strftime("%Y-%m-%d"), rel)
         dst = _unique(dst)
         try:
+            path_guard.check_parent(trash, dst)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             os.rename(path, dst)
         except OSError as e:
@@ -1181,6 +1204,7 @@ class _DriveSync:
         p.files_total = len(downloads)
         p.bytes_total = sum(d[0].get("size") or 0 for d in downloads)
         p.save()
+        path_guard.drop_link(self.tmp_dir)
         os.makedirs(self.tmp_dir, exist_ok=True)
         lock = threading.Lock()
 
@@ -1211,6 +1235,7 @@ class _DriveSync:
         def work(d):
             item, _parent, _name, rel, _row = d
             part = os.path.join(self.tmp_dir, "%s.%s.part" % (item["docwsid"], content_tag(item.get("etag"))))
+            path_guard.drop_link(part)
             self.drive.download(item, part, should_stop=self.stopped, on_bytes=on_bytes, url=url_for(item))
             return part
 

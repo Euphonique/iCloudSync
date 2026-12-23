@@ -79,6 +79,9 @@ _CATALOG = [
     ("not_synced", r"Not synced to the NAS"),
     ("nas_copy_missing", r"The NAS copy is missing"),
     ("album_not_found", r"Album not found"),
+    # net_guard / path_guard
+    ("notify_local_refused", r"The server cannot be reached, or only administrators may use it \(local network\)"),
+    ("symlink_outside", r"(?:\[Errno 40\] )?Symbolic link leads out of the target folder: '(.+)'"),
 ]
 _COMPILED = [(key, re.compile(rx, re.S)) for key, rx in _CATALOG]
 
