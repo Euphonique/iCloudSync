@@ -18,6 +18,7 @@ import shutil
 import time
 
 import config_manager
+import fs_mode
 import path_guard
 import sync_manifest
 
@@ -220,10 +221,7 @@ def run_move(account_id, old_dir, new_dir):
                 path_guard.check(old_dir, old_path)
                 path_guard.check(new_dir, new_path)
                 os.makedirs(os.path.dirname(new_path), exist_ok=True)
-                try:
-                    os.chmod(os.path.dirname(new_path), 0o755)
-                except OSError:
-                    pass
+                fs_mode.ensure_readable(os.path.dirname(new_path), folder=True)
 
                 if progress.same_volume:
                     # os.rename overwrites the destination on POSIX. If

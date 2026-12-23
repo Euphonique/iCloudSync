@@ -15,6 +15,8 @@ import platform
 import shutil
 import subprocess
 
+import fs_mode
+
 LOGGER = logging.getLogger("heic_converter")
 
 _PKG_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -201,10 +203,7 @@ def _convert_cli(heic_path, jpg_path, quality):
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=180, env=env)
         if result.returncode == 0 and os.path.isfile(jpg_path):
-            try:
-                os.chmod(jpg_path, 0o644)
-            except OSError:
-                pass
+            fs_mode.ensure_readable(jpg_path)
             LOGGER.info("Converted %s -> %s (%s/%s)", heic_path, jpg_path,
                         _BACKEND["cmd"], _BACKEND["source"])
             return jpg_path
@@ -227,10 +226,7 @@ def _convert_pillow(heic_path, jpg_path, quality):
             img.save(jpg_path, "JPEG", quality=quality, exif=exif)
         else:
             img.save(jpg_path, "JPEG", quality=quality)
-        try:
-            os.chmod(jpg_path, 0o644)
-        except OSError:
-            pass
+        fs_mode.ensure_readable(jpg_path)
         LOGGER.info("Converted %s -> %s (Pillow)", heic_path, jpg_path)
         return jpg_path
     except Exception as e:

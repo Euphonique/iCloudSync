@@ -18,6 +18,7 @@ from queue import Queue
 import requests
 
 import config_manager
+import fs_mode
 import icloud_client
 import path_guard
 import sync_manifest
@@ -409,11 +410,8 @@ def _download_file(url, dest_path, root, session=None):
     dest_dir = os.path.dirname(dest_path)
     path_guard.check_parent(root, dest_path)
     _makedirs_safe(dest_dir)
-    # Ensure directories are world-readable so DSM File Station can see them
-    try:
-        os.chmod(dest_dir, 0o755)
-    except OSError:
-        pass
+    # Readable for File Station — without dropping the share's ACL
+    fs_mode.ensure_readable(dest_dir, folder=True)
     tmp_path = dest_path + ".part"
     # (connect, read) — a read timeout makes iter_content() give up when
     # the stream goes silent, so a rate-limited/stalled chunk can't pin
@@ -438,7 +436,7 @@ def _download_file(url, dest_path, root, session=None):
                 except OSError:
                     pass
             path_guard.check(root, tmp_path)
-            os.chmod(tmp_path, 0o644)
+            fs_mode.ensure_readable(tmp_path)
             os.replace(tmp_path, dest_path)
             return True
         except _UrlExpiredError:
@@ -1820,10 +1818,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                         path_guard.check(target_dir, existing)
                         path_guard.check_parent(target_dir, link_path)
                         os.makedirs(os.path.dirname(link_path), exist_ok=True)
-                        try:
-                            os.chmod(os.path.dirname(link_path), 0o755)
-                        except OSError:
-                            pass
+                        fs_mode.ensure_readable(os.path.dirname(link_path), folder=True)
                         os.link(existing, link_path)
                         ok = sync_manifest.mark_synced(
                             account_id, photo.id, album_name,

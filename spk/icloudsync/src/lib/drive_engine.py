@@ -26,6 +26,7 @@ import time
 from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 
 import config_manager
+import fs_mode
 import icloud_client
 import notifier
 import path_guard
@@ -1417,7 +1418,7 @@ class _DriveSync:
             self._recycle(dest, rel, count=False)
         if item["_mtime"]:
             os.utime(part, (item["_mtime"], item["_mtime"]))
-        os.chmod(part, 0o644)
+        fs_mode.ensure_readable(part)
         os.replace(part, dest)
         self.m.put_file(item, parent, name, os.stat(dest))
         self.m.commit()
