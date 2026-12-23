@@ -35,6 +35,12 @@ class TokenExpired(DriveError):
     """The stored syncToken is no longer accepted — a full scan is needed."""
 
 
+class NotDownloadable(DriveError):
+    """iCloud lists the file but answers NOT_FOUND when asked for it. Seen
+    for files in folders another Apple ID shares (#8): they live in the
+    owner's storage, which this request does not reach."""
+
+
 class DownloadStopped(Exception):
     """The stop callback asked to abort; the .part file stays for resuming."""
 
@@ -200,9 +206,17 @@ class DriveClient:
         return fn()
 
     def download_url(self, item):
-        r = self._docws_call(lambda: self._session.get(
-            "%s/ws/%s/download/by_id" % (self._docws, item.get("zone") or ZONE),
-            params=dict(self._params, document_id=item["docwsid"]), timeout=(15, 60)))
+        from pyicloud_ipd.exceptions import PyiCloudAPIResponseException, PyiCloudSessionExpiredException
+        try:
+            r = self._docws_call(lambda: self._session.get(
+                "%s/ws/%s/download/by_id" % (self._docws, item.get("zone") or ZONE),
+                params=dict(self._params, document_id=item["docwsid"]), timeout=(15, 60)))
+        except PyiCloudSessionExpiredException:
+            raise
+        except PyiCloudAPIResponseException as e:
+            if e.code == "NOT_FOUND":
+                raise NotDownloadable("%s: %s" % (full_name(item), e.reason))
+            raise
         data = r.json()
         # iWork documents come as package (a ZIP whose size differs from
         # the listed one)
@@ -242,6 +256,8 @@ class DriveClient:
             if package:
                 have = 0  # generated ZIP: no stable byte ranges
             if expected is not None and have == expected:
+                if not os.path.exists(part_path):
+                    open(part_path, "wb").close()  # empty file: nothing to fetch (#7)
                 return package
             headers = {"Range": "bytes=%d-" % have} if have else {}
             try:
@@ -268,7 +284,7 @@ class DriveClient:
                     raise DriveError("Size mismatch for %s: %d of %d bytes"
                                      % (full_name(item), size, expected))
                 return package
-            except DownloadStopped:
+            except (DownloadStopped, NotDownloadable):
                 raise
             except (requests.RequestException, DriveError) as e:
                 if attempt == 3:

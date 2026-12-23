@@ -4483,6 +4483,9 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
         if (this._pendingLocalChanges) {
             sub.push('<span style="color:#b8860b;">' + T("drive:pending_local_changes", [this._pendingLocalChanges]) + "</span>");
         }
+        if (p.unavailable && p.finished_at) {
+            sub.push('<span style="color:#b8860b;">' + T("drive:unavailable_files", [p.unavailable]) + "</span>");
+        }
         if (this._space) {
             sub.push('<span style="color:#d0021b;">' + T("drive:space_short",
                 [D.fmtSize(this._space.need), D.fmtSize(this._space.free)]) + "</span>");
@@ -4637,8 +4640,9 @@ Ext.define("SYNO.SDS.iCloudSync.DriveFolders", {
                   dataIndex: "state", width: 130, menuDisabled: true,
                   renderer: function (v, meta, r) {
                       if (r.get("kind") === "folder") return "";
-                      var c = { synced: "#4caf50", pending: "#057feb", off: "#999" }[v] || "#999";
-                      return '<span style="color:' + c + ';">' + T("drive:file_" + v) + '</span>';
+                      var c = { synced: "#4caf50", pending: "#057feb", off: "#999", unavailable: "#b8860b" }[v] || "#999";
+                      return '<span style="color:' + c + ';"' + (v === "unavailable" ? ' title="' + T("drive:file_unavailable_tip") + '"' : "") +
+                          '>' + T("drive:file_" + v) + '</span>';
                   } }
             ],
             // Ctrl/Shift for several files; double-click downloads a file

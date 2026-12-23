@@ -434,6 +434,10 @@ def _list(account_id, account, parent):
     m = DriveManifest(account_id)
     try:
         sel = drive_engine.Selection.of(config_manager.get_drive_settings(account_id), m)
+        try:
+            unavailable = json.loads(m.get("unavailable") or "{}")
+        except ValueError:
+            unavailable = {}
         sel.parent.update({it["drivewsid"]: parent for it in folder["items"]
                            if it.get("type") in ("FOLDER", "APP_LIBRARY")})
         folders, files = [], []
@@ -453,6 +457,8 @@ def _list(account_id, account, parent):
                 row = m.file(it["docwsid"])
                 if row and content_tag(row["etag"]) == content_tag(it.get("etag")):
                     state = "synced"
+                elif unavailable.get(it["docwsid"]) == it.get("etag"):
+                    state = "unavailable"  # iCloud cannot give it out (#8)
                 else:
                     state = "pending" if sel.file_on(parent, it["docwsid"]) else "off"
                 files.append({"id": it["docwsid"], "zone": it.get("zone"), "name": full_name(it),

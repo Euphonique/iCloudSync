@@ -29,7 +29,7 @@ import config_manager
 import icloud_client
 import notifier
 import path_guard
-from drive_client import (ROOT, ZONE, DriveClient, DownloadStopped, TokenExpired,
+from drive_client import (ROOT, ZONE, DriveClient, DownloadStopped, NotDownloadable, TokenExpired,
                           content_tag, folder_id, full_name, unlistable)
 import drive_guard
 from drive_manifest import DriveManifest
@@ -93,7 +93,7 @@ class DriveProgress:
               "bytes_total", "bytes_done", "failed", "moved", "deleted", "conflicts",
               "pending_deletes", "full_scan", "started_at", "finished_at", "error", "warnings",
               "uploaded", "upload_total", "trashed", "pending_local_deletes", "space_need", "space_free",
-              "pending_changes", "pending_local_changes")
+              "pending_changes", "pending_local_changes", "unavailable")
 
     def __init__(self, account_id):
         self.account_id = account_id
@@ -106,6 +106,7 @@ class DriveProgress:
         self.uploaded = self.upload_total = self.trashed = self.pending_local_deletes = 0
         self.space_need = self.space_free = 0
         self.pending_changes = self.pending_local_changes = 0
+        self.unavailable = 0  # listed, but iCloud cannot give them out (#8)
         self.full_scan = False
         self.started_at = self.finished_at = 0
         self.error = ""
@@ -643,6 +644,13 @@ class _DriveSync:
         # The user looked at files flagged as encrypted and let them through
         # (one run); see drive_guard
         self.allow_suspicious = bool(manifest.get("allow_suspicious"))
+        # {docwsid: etag} of files iCloud lists but answers NOT_FOUND for
+        # (folders another Apple ID shares, #8): asked again only once they
+        # change, and never counted as failed
+        try:
+            self.unavailable = json.loads(manifest.get("unavailable") or "{}")
+        except ValueError:
+            self.unavailable = {}
 
     def stopped(self):
         return bool(self.abort) or should_stop(self.account_id)
@@ -926,6 +934,9 @@ class _DriveSync:
             rel = parent_rel + "/" + name if parent_rel else name
             item["_mtime"] = _iso_ts(item.get("dateModified"))
             row = m.file(docwsid)
+            if self.unavailable.get(docwsid) == item.get("etag"):
+                p.unavailable += 1
+                continue
             if row is None:
                 downloads.append((item, parent, name, rel, None))
                 continue
@@ -986,6 +997,10 @@ class _DriveSync:
             notifier.clear_marker(self.account_id, "drive_changes")
         if not self.stopped():
             self._download_all(downloads)
+        if full:
+            # forget files that are gone from iCloud
+            self.unavailable = {d: e for d, e in self.unavailable.items() if d in seen_files}
+        m.set("unavailable", json.dumps(self.unavailable) if self.unavailable else None)
         m.set("allow_suspicious", None)
 
     def _failed(self, parent):
@@ -1286,6 +1301,11 @@ class _DriveSync:
                 except (DownloadStopped, CancelledError):
                     # stopped mid-file, or cancelled before it started
                     pass
+                except NotDownloadable:
+                    p.unavailable += 1
+                    self.unavailable[item["docwsid"]] = item.get("etag")
+                    LOGGER.warning("Cannot be downloaded from iCloud (in a folder another Apple ID shares?), "
+                                   "skipped until it changes: %s", rel)
                 except Exception as e:
                     problem = self._write_problem(e)
                     if problem:
