@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from queue import Queue
 import requests
 
+import album_relations
 import config_manager
 import fs_mode
 import icloud_client
@@ -1146,6 +1147,27 @@ def _run_sync_locked(account_id):
             if en and name != "All Photos"
         ]
 
+        albums = photos_svc.albums
+
+        def _first_reading():
+            if album_relations.READING not in (progress.warnings or []):
+                progress.warnings = (progress.warnings or []) + [album_relations.READING]
+            progress.save()
+
+        def _stopped():
+            # Asked for every page. Without a sign of life the run would be
+            # taken for a crashed one, see heal_stale_progress
+            progress.save_throttled()
+            return should_stop(account_id)
+
+        unassigned = album_relations.prepare(
+            account_id, photos_svc, [albums[name] for name in enabled_albums if name in albums],
+            _stopped, _first_reading)
+        progress.warnings = [w for w in progress.warnings or [] if w != album_relations.READING]
+        if unassigned:
+            progress.warnings = (progress.warnings or []) + [
+                "Photos of the Shared Library could not be assigned to %d album(s)" % len(unassigned)]
+
         def _album_meta(name):
             try:
                 alb = photos_svc.albums.get(name)
@@ -1280,6 +1302,8 @@ def _run_sync_locked(account_id):
                 meta=album_meta,
                 immich_done=immich_done
             )
+            if folder_key == "albums":
+                album_relations.forget_gone(account_id, albums.get(album_name))
             if failures:
                 heic_convert_failures.extend(failures)
             if to_immich:
@@ -2281,7 +2305,10 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
     # independent and guaranteed to enumerate the full library.
     # Multi-track is only used for album types with reliable counts.
     # Lists of the shared database can only be read from start to end.
+    # So are albums with photos of the Shared Library: Apple's count can be
+    # above its list, and ranks would then be skipped where both parts meet.
     if (folder_key not in ("photostream",) and not album.sequential
+            and not getattr(album, "shared_assets", None)
             and total > MULTI_TRACK_THRESHOLD):
         # Multi-track: N producers fetch disjoint DESCENDING ranges in
         # parallel to hide Apple's ~13s/batch latency. Local processing

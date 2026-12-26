@@ -13,6 +13,7 @@ import os
 import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
+import album_relations
 import config_manager
 import icloud_client
 import log_utils
@@ -367,7 +368,7 @@ def _list_albums(params):
         return _maybe_adp_error(e, 310, account_id)
 
 
-def _find_album(photos_svc, album_name, library="personal"):
+def _find_album(account_id, photos_svc, album_name, library="personal"):
     """Find an album by name and library."""
     if library == "shared":
         return photos_svc.shared_library_albums.get(album_name)
@@ -375,6 +376,7 @@ def _find_album(photos_svc, album_name, library="personal"):
         return photos_svc.shared_albums.get(album_name)
     album = photos_svc.albums.get(album_name)
     if album:
+        album_relations.apply_known(account_id, album)
         return album
     if photos_svc.has_shared_library:
         album = photos_svc.shared_library_albums.get(album_name)
@@ -396,7 +398,7 @@ def _album_count(params):
 
     try:
         photos_svc = client.api.photos
-        album = _find_album(photos_svc, album_name, library)
+        album = _find_album(account_id, photos_svc, album_name, library)
         if not album:
             return {"success": False, "error": {"code": 311, "message": "Album not found"}}
 
@@ -423,6 +425,7 @@ def _list_photos(params):
     if err:
         return err
 
+    account_id = params.getvalue("account_id", "").strip()
     album_name = params.getvalue("album", "All Photos").strip()
     limit = int(params.getvalue("limit", "50"))
     offset = int(params.getvalue("offset", "0"))
@@ -433,7 +436,7 @@ def _list_photos(params):
 
     try:
         photos_svc = client.api.photos
-        album = _find_album(photos_svc, album_name, library)
+        album = _find_album(account_id, photos_svc, album_name, library)
 
         if not album:
             return {"success": False, "error": {"code": 311, "message": "Album not found"}}

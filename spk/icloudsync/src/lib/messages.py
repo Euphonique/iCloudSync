@@ -38,6 +38,8 @@ _CATALOG = [
     ("immich_upload_impossible", r"Immich upload not possible: (.+)"),
     ("photo_list_incomplete", r"(.+): the photo list could not be read completely"),
     ("name_taken_foreign", r"(\d+) photo\(s\) of (.+) not saved: a file iCloud Sync did not create has the same name"),
+    ("album_relations_reading", r"Reading which photos are in which album\..*"),
+    ("album_shared_photos", r"Photos of the Shared Library could not be assigned to (\d+) album\(s\)"),
     ("shared_albums_unreadable", r"The shared albums could not be read: (.+)"),
     ("shared_album_gone", r"Shared album not found in iCloud: (.+)"),
     ("heic_failed", r"(\d+) HEIC->JPG conversion\(s\) failed"),
