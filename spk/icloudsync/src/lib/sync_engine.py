@@ -13,6 +13,7 @@ import os
 import time
 import json
 import threading
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from queue import Queue
 import requests
@@ -671,6 +672,8 @@ class SyncProgress:
         self.finished_at = 0
         self.error = ""
         self.warnings = []
+        # While files go to Immich: see _UploadMeter
+        self.immich = None
         # Existing files whose date was corrected — tells the Immich scan
         # trigger that a run changed something even without downloads
         self.files_changed = 0
@@ -690,6 +693,8 @@ class SyncProgress:
         }
         if self.warnings:
             d["warnings"] = self.warnings
+        if self.immich:
+            d["immich"] = self.immich
         return d
 
     def save(self):
@@ -1272,6 +1277,48 @@ def _run_sync_locked(account_id):
     return progress
 
 
+class _UploadMeter:
+    """Progress of the Immich upload of one album, for the status page.
+
+    The remaining time comes from the speed of the last minutes. An average
+    since the start would be far off: files Immich already has take no time.
+    """
+
+    WINDOW = 300   # seconds
+    MIN_TIME = 30  # no estimate before that
+
+    def __init__(self, album, rows):
+        self.album = album
+        self.total = len(rows)
+        self.bytes_total = sum(r["size"] or 0 for r in rows)
+        self.done = self.bytes_done = 0
+        self._marks = deque([(time.monotonic(), 0)])
+
+    def add(self, row):
+        """One file is finished, whether uploaded, already there or failed."""
+        self.done += 1
+        self.bytes_done += row["size"] or 0
+        now = time.monotonic()
+        # One mark per second is enough; the oldest one stays until another
+        # one is older than the window, a big video can take longer than that
+        if now - self._marks[-1][0] >= 1:
+            self._marks.append((now, self.bytes_done))
+        while len(self._marks) > 2 and now - self._marks[1][0] >= self.WINDOW:
+            self._marks.popleft()
+
+    def seconds_left(self):
+        start, before = self._marks[0]
+        spent, sent = time.monotonic() - start, self.bytes_done - before
+        if spent < self.MIN_TIME or sent <= 0:
+            return None
+        return int((self.bytes_total - self.bytes_done) * spent / sent)
+
+    def to_dict(self):
+        return {"album": self.album, "done": self.done, "total": self.total,
+                "bytes_done": self.bytes_done, "bytes_total": self.bytes_total,
+                "seconds_left": self.seconds_left()}
+
+
 class _ImmichUploader:
     """Uploads the files an album pass left in the target folder to Immich.
 
@@ -1368,7 +1415,21 @@ class _ImmichUploader:
             return
         LOGGER.info("Immich: uploading %d file(s) of %r", len(rows), album_name)
         self.progress.current_album = "%s → Immich" % album_name
+        meter = _UploadMeter(album_name, rows)
+        self.progress.immich = meter.to_dict()
         self.progress.save()
+        try:
+            self._upload_rows(rows, meter)
+        finally:
+            self.progress.immich = None
+            self.progress.save()
+
+    def _upload_rows(self, rows, meter):
+        def finished(row):
+            meter.add(row)
+            self.progress.immich = meter.to_dict()
+            self.progress.save_throttled()
+
         for i in range(0, len(rows), 100):
             batch = []
             for row in rows[i:i + 100]:
@@ -1379,6 +1440,7 @@ class _ImmichUploader:
                     batch.append((row, self.ic.sha1_file(row["local_path"])))
                 except OSError as e:
                     self._fail(row, "local file: %s" % e)
+                    finished(row)
             if not batch:
                 continue
             checks = self.client.bulk_upload_check([(r["record_id"], sha) for r, sha in batch])
@@ -1386,6 +1448,7 @@ class _ImmichUploader:
                 if should_stop(self.account_id):
                     return
                 self._upload_one(row, sha, checks.get(row["record_id"]))
+                finished(row)
 
     def _upload_one(self, row, sha, check):
         record_id = row["record_id"]
