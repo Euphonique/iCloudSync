@@ -21,6 +21,7 @@ import config_manager
 import fs_mode
 import path_guard
 import sync_manifest
+import xmp_sidecar
 
 LOGGER = logging.getLogger("move_engine")
 
@@ -289,6 +290,9 @@ def run_move(account_id, old_dir, new_dir):
                 LOGGER.exception("Failed to move %s -> %s", old_path, new_path)
                 progress.failed_files += 1
                 progress.error = "%s: %s" % (os.path.basename(old_path), e)
+
+        if os.path.exists(new_path) and not os.path.exists(old_path):
+            xmp_sidecar.follow(old_path, new_path, old_dir, new_dir)
 
         # Throttle progress saves to ~once per second.
         if time.time() - last_save > 1.0:

@@ -440,6 +440,7 @@ def get_sync_config(account_id):
         "live_photos": False,  # also save Live Photo videos as <name>.MOV
         "parallel_downloads": 4,  # 1, 2, 4, 8
         "sync_interval_hours": 6,
+        "xmp_sidecars": False,  # favorite, title and albums as <file name>.xmp
     }
 
     try:
