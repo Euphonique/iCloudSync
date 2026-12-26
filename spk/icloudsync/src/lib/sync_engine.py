@@ -1584,6 +1584,23 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
     # the download pool below mutates this set from multiple worker threads.
     synced_this_run = set()
     synced_lock = threading.Lock()
+    # Different photos with the same name are common: several cameras,
+    # restarted numbering, a Shared Library. Whose file is where, from this
+    # and earlier runs (lower case path -> photo ids): a name taken by
+    # another photo gets a suffix. The setting for conflicts is only about
+    # files the sync did not create (#14; from Netzwerkfreunde/iCloudSync).
+    file_owners = {}
+    foreign_skips = [0]
+
+    def _own_file(path, record_id):
+        if record_id.endswith(sync_manifest.LIVE_SUFFIX):
+            record_id = record_id[:-len(sync_manifest.LIVE_SUFFIX)]
+        file_owners.setdefault(path.lower(), set()).add(record_id)
+
+    for r in sync_manifest.all_rows(account_id):
+        _own_file(r["local_path"], r["record_id"])
+        if heic_converter.is_heic(r["local_path"]):
+            _own_file(os.path.splitext(r["local_path"])[0] + ".jpg", r["record_id"])  # its converted copy
     # Lowercased directory listings for case-insensitive conflict checks
     dir_cache = {}
     # Also save the video part of Live Photos as <name>.MOV
@@ -1794,12 +1811,17 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                     continue
 
                 extra_exts = ((".jpg",) if converts else ()) +                     ((".MOV",) if live_enabled and photo.is_live else ())
+                config = sync_config
                 with synced_lock:
-                    final_path = _resolve_conflict(dest_path, sync_config,
+                    if any(file_owners.get(o.lower(), set()) - {photo.id}
+                           for o in _output_paths(dest_path, extra_exts)):
+                        config = dict(sync_config, conflict="rename")
+                    final_path = _resolve_conflict(dest_path, config,
                                                    synced_this_run, dir_cache,
                                                    extra_exts)
                     if final_path is None:
-                        LOGGER.debug("Skipped (conflict): %s", dest_path)
+                        LOGGER.info("Not saved, a file iCloud Sync did not create has this name: %s", dest_path)
+                        foreign_skips[0] += 1
                         progress.skipped_photos += 1
                         progress.save_throttled()
                         continue
@@ -1810,6 +1832,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                     for out in _output_paths(final_path, extra_exts):
                         synced_this_run.add(out)
                         _remember_name(out, dir_cache)
+                        _own_file(out, photo.id)
 
             if sync_config.get("albums", {}).get("deduplicate_hardlinks", True) and not redownload_path:
                 existing = sync_manifest.find_any_synced_path(account_id, photo.id)
@@ -2258,6 +2281,10 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
 
         fetch_pool.shutdown(wait=False)
 
+    if foreign_skips[0]:
+        progress.warnings = progress.warnings or []
+        progress.warnings.append("%d photo(s) of %s not saved: a file iCloud Sync did not create has the same name"
+                                 % (foreign_skips[0], album_name))
     LOGGER.info(
         "PERF album='%s' batches=%d pairs=%d fetch_wait=%.1fs local=%.1fs exists_calls=%d exists_time=%.1fs",
         album_name, perf["batches"], perf["pairs"],
