@@ -40,6 +40,7 @@ _CATALOG = [
     ("name_taken_foreign", r"(\d+) photo\(s\) of (.+) not saved: a file iCloud Sync did not create has the same name"),
     ("heic_failed", r"(\d+) HEIC->JPG conversion\(s\) failed"),
     ("immich_stopped", r"Immich upload stopped: (.+)"),
+    ("xmp_failed", r"(\d+) XMP file\(s\) could not be written"),
     ("immich_failed_files", r"(\d+) file\(s\) could not be uploaded to Immich"),
     ("immich_scan_failed", r"Immich library scan failed: (.+)"),
     ("local_deletions_held_back", r"(\d+) deletions on the NAS held back"),

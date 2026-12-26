@@ -22,6 +22,7 @@ import fs_mode
 import icloud_client
 import path_guard
 import sync_manifest
+import xmp_sidecar
 import heic_converter
 
 LOGGER = logging.getLogger("sync_engine")
@@ -669,6 +670,7 @@ class SyncProgress:
         self.failed_photos = 0
         self.started_at = 0
         self.finished_at = 0
+        self.sidecars = None  # xmp_sidecar.Collector if switched on, not saved
         self.error = ""
         self.warnings = []
         # Existing files whose date was corrected — tells the Immich scan
@@ -821,6 +823,19 @@ def _progress_file_stale(account_id):
 
 # Global flag to signal stop
 _stop_flags = {}
+
+
+def _unplanned_albums(photos_svc, sync_config, plan):
+    """True if a ticked album is not in the plan, e.g. because Apple's list
+    could not be read."""
+    planned = {(p[1], p[0]) for p in plan}
+    for section, folder_key in (("albums", "albums"), ("shared_library", "shared_library_albums")):
+        for name, on in sync_config.get(section, {}).get("selected", {}).items():
+            if on and name != "All Photos" and (folder_key, name) not in planned:
+                album = getattr(photos_svc, folder_key).get(name)
+                if album is None or album.album_type != "folder":
+                    return True
+    return False
 
 
 def request_stop(account_id):
@@ -1199,6 +1214,8 @@ def _run_sync_locked(account_id):
             progress.skipped_photos = min(manifest_count, progress.total_photos)
         except Exception:
             LOGGER.debug("Could not pre-seed progress from manifest")
+        if sync_config.get("xmp_sidecars"):
+            progress.sidecars = xmp_sidecar.Collector(account_id, target_dir)
 
         progress.save()
 
@@ -1235,6 +1252,13 @@ def _run_sync_locked(account_id):
                 uploader.album(album_name, folder_key, album_meta)
         if uploader:
             uploader.finish()
+
+        # Without local copies there is nothing to put a sidecar next to
+        if (progress.sidecars and not progress.error and not should_stop(account_id)
+                and (not uploader or uploader.keep_local)):
+            if _unplanned_albums(photos_svc, sync_config, plan):
+                progress.sidecars.incomplete = True
+            progress.sidecars.write(progress)
 
         if should_stop(account_id):
             progress.status = "stopped"
@@ -1612,6 +1636,10 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
         LOGGER.warning("Album not found: %s", album_name)
         return heic_convert_failures
 
+    sidecars = progress.sidecars
+    if sidecars is not None:
+        sidecars.album(folder_key, album)
+
     # Get folder structure config for this type (shared library uses photostream settings)
     if folder_key in ("shared_library", "shared_library_albums"):
         folder_config = sync_config.get("photostream", {})
@@ -1758,6 +1786,8 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
             if should_stop(account_id):
                 break
 
+            if sidecars is not None:
+                sidecars.add(photo)
             if photo.id in seen_record_ids:
                 LOGGER.debug("Skipped (pagination duplicate): %s in %s", photo.filename, album_name)
                 continue
@@ -2308,6 +2338,8 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
             photos = next_future.result()
             perf["fetch_wait"] += time.time() - _t_wait
             if photos is None and not should_stop(account_id):
+                if sidecars is not None:
+                    sidecars.incomplete = True
                 # Not the end of the list: Apple did not hand out the rest
                 LOGGER.warning("Album '%s': list ends early at offset=%d, "
                                "the rest follows with the next sync", album_name, offset)
