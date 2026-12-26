@@ -8,6 +8,7 @@ into every folder. A sync run checks the files it is about to send on
 (NAS -> iCloud) or to put on the NAS (iCloud -> NAS); a few hits stop
 the sync until the user has looked (drive_engine / drive_local).
 """
+import codecs
 import os
 import re
 
@@ -46,6 +47,14 @@ _FTYP = {"heic", "heif", "mov", "mp4", "m4a", "m4v", "3gp", "avif", "cr3"}
 _RANSOM_EXT = re.compile(
     r"\.(locked|lock|encrypted|enc|crypt|crypted|cry|crypz|cerber\d?|locky|zepto|odin|"
     r"wncry|wnry|wcry|ryk|conti|lockbit|deadbolt|ech0raix|encrypt|ransom|pays|aes256)$", re.I)
+# Extensions programs use too: lock files of package managers (yarn.lock,
+# Cargo.lock, flake.lock …) and Tcl encoding tables (cp1252.enc). Under
+# these names only content that is not readable text counts (#16)
+_SHARED_EXT = {"lock", "enc"}
+# Image extensions: any image format counts, programs save a WebP or PNG
+# under .jpg (#16)
+_IMAGE_EXT = {"jpg", "jpeg", "png", "gif", "tif", "tiff", "bmp", "webp", "heic", "heif", "avif"}
+_IMAGE_MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a", b"II*\x00", b"MM\x00*", b"BM")
 # Ransom notes dropped into every folder
 _RANSOM_NOTE = re.compile(
     r"^(?:_?readme|how[_ -]?to|help|restore|recover|decrypt|!!!)[^/]*"
@@ -55,11 +64,13 @@ _RANSOM_NOTE = re.compile(
 def suspicious(path, name=None):
     """A reason string if this file looks encrypted by ransomware, else None."""
     name = name or os.path.basename(path)
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
     if _RANSOM_EXT.search(name):
+        if ext in _SHARED_EXT and _readable_text(path):
+            return None
         return "ransomware extension"
     if _RANSOM_NOTE.match(name):
         return "ransom note"
-    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
     if ext not in _MAGIC and ext not in _FTYP:
         return None
     try:
@@ -69,7 +80,49 @@ def suspicious(path, name=None):
             head = f.read(1024)
     except OSError:
         return None
-    return None if _matches(ext, head) else "content does not match .%s" % ext
+    if _matches(ext, head):
+        return None
+    if ext == "pdf" and _readable_text(path):
+        return None  # e.g. an XML file saved as .pdf (#16)
+    return "content does not match .%s" % ext
+
+
+_BLOCK = 1024
+
+
+def _readable_text(path):
+    """Empty, or the first and last KB are UTF-8 text without control
+    characters. Stricter than _texty: for names ransomware also uses, the
+    content is all there is to go by. A character cut at the edge of a
+    block is allowed."""
+    try:
+        size = os.path.getsize(path)
+        if size == 0:
+            return True
+        with open(path, "rb") as f:
+            first = f.read(_BLOCK)
+            f.seek(max(0, size - _BLOCK))
+            last = f.read(_BLOCK)
+    except OSError:
+        return False
+    whole = size <= _BLOCK
+    if first.startswith(codecs.BOM_UTF8):
+        first = first[3:]
+    return _utf8_text(first, cut_end=not whole) and (whole or _utf8_text(last, cut_start=True))
+
+
+def _utf8_text(block, cut_start=False, cut_end=False):
+    if cut_start:
+        n = 0
+        while n < 3 and n < len(block) and 0x80 <= block[n] <= 0xBF:
+            n += 1  # continuation bytes of a character cut off in front
+        block = block[n:]
+    try:
+        # final=False lets a character cut off at the end pass
+        text = codecs.getincrementaldecoder("utf-8")().decode(block, final=not cut_end)
+    except UnicodeDecodeError:
+        return False
+    return all(c in "\t\n\r" or not (ord(c) < 32 or ord(c) == 127) for c in text)
 
 
 # First atoms of QuickTime/MP4 files: "ftyp" in modern ones, older
@@ -87,6 +140,9 @@ def _matches(ext, head):
     """Does the start of the file fit its type? Lenient where programs
     legitimately save other formats under an extension (Word writes RTF or
     HTML as .doc, Excel CSV/XML as .xls)."""
+    if ext in _IMAGE_EXT and (head.startswith(_IMAGE_MAGIC) or head[4:8] == b"ftyp"
+                              or head[:4] == b"RIFF" and head[8:12] == b"WEBP"):
+        return True
     if ext in _FTYP:
         return head[4:8] in _ATOMS
     if ext in ("doc", "xls", "ppt", "msg"):
