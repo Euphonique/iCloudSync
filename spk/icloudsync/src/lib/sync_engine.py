@@ -1637,7 +1637,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
     foreign_skips = [0]
 
     def _own_file(path, record_id):
-        for suffix in (sync_manifest.LIVE_SUFFIX, sync_manifest.EDITED_SUFFIX):
+        for suffix in (sync_manifest.LIVE_SUFFIX, sync_manifest.EDITED_SUFFIX, sync_manifest.PAIR_SUFFIX):
             if record_id.endswith(suffix):
                 record_id = record_id[:-len(suffix)]
         file_owners.setdefault(path.lower(), set()).add(record_id)
@@ -1649,10 +1649,12 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
     # Lowercased directory listings for case-insensitive conflict checks
     dir_cache = {}
     # Also save the video part of Live Photos as <name>.MOV
-    from pyicloud_ipd.services.photos import EditedAsset, LiveVideoAsset
+    from pyicloud_ipd.services.photos import EditedAsset, LiveVideoAsset, PairAsset
     live_enabled = bool(sync_config.get("live_photos", False))
     # Also save the edited version of a photo or video as <name>_edited.*
     edited_enabled = bool(sync_config.get("edited_photos", False))
+    # Also save the second file of RAW+JPEG pairs under its own extension
+    pairs_enabled = bool(sync_config.get("raw_pairs", False))
 
     # Track record_ids processed in this run. CloudKit's paginated album
     # queries can return the same record in multiple batches (overlapping
@@ -1757,22 +1759,22 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                 return
             tasks.append((vid, vid.original_url, vpath, os.path.basename(vpath)))
 
-        def _edited_path(edited, photo, image_path, known, extra_exts):
-            """Where to save the edited version, None if the name is taken by
+        def _extra_path(extra, image_path, known, suffix, extra_exts):
+            """Where to save one more file of a photo, None if the name is taken by
             a file the sync did not create.
 
             A saved one keeps its place, also after another edit. Unlike a
             Live Photo's video it needs a free name: IMG_1.HEIC and IMG_1.JPG
-            can both be edited.
+            can both be edited, and IMG_1.JPG can be the second file of a pair.
             """
-            ext = os.path.splitext(edited.filename)[1]
+            ext = os.path.splitext(extra.filename)[1]
             if known:
                 path = os.path.splitext(known[1])[0] + ext
                 if os.path.lexists(known[1]) or not _name_taken(path, dir_cache):
                     return path
-            path = os.path.splitext(image_path)[0] + "_edited" + ext
+            path = os.path.splitext(image_path)[0] + suffix + ext
             config = sync_config
-            if any(file_owners.get(o.lower(), set()) - {photo.id}
+            if any(file_owners.get(o.lower())  # also the photo's own original
                    for o in _output_paths(path, extra_exts)):
                 config = dict(sync_config, conflict="rename")
             return _resolve_conflict(path, config, synced_this_run, dir_cache, extra_exts)
@@ -1785,40 +1787,48 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
             """
             if not (edited_enabled and getattr(photo, "is_edited", False) and image_path):
                 return
-            edited = EditedAsset(photo._master, photo._asset)
-            if edited.manifest_id in seen_record_ids:
+            _queue_extra(photo, EditedAsset(photo._master, photo._asset), image_path, "_edited")
+
+        def _queue_pair(photo, image_path):
+            """Queue the second file of a RAW+JPEG pair next to the first."""
+            if pairs_enabled and getattr(photo, "is_pair", False) and image_path:
+                _queue_extra(photo, PairAsset(photo._master, photo._asset), image_path, "")
+
+        def _queue_extra(photo, extra, image_path, suffix):
+            """Queue one more file of a photo, unless it is there already."""
+            if extra.manifest_id in seen_record_ids:
                 return
-            seen_record_ids.add(edited.manifest_id)
+            seen_record_ids.add(extra.manifest_id)
             if meta is not None:
-                meta[edited.manifest_id] = (photo.is_favorite, photo.location)
+                meta[extra.manifest_id] = (photo.is_favorite, photo.location)
 
             def _save_row(path):
                 return sync_manifest.mark_synced(
-                    account_id, edited.manifest_id, album_name, edited.filename, path,
-                    checksum=edited.checksum, size=edited.size, created=edited.created)
+                    account_id, extra.manifest_id, album_name, extra.filename, path,
+                    checksum=extra.checksum, size=extra.size, created=extra.created)
 
-            known = synced_checksums.get(edited.manifest_id)
-            current = bool(known) and known[0] == edited.checksum
+            known = synced_checksums.get(extra.manifest_id)
+            current = bool(known) and known[0] == extra.checksum
             if current:
                 try:
                     mtime = os.stat(known[1]).st_mtime
                 except OSError:
                     pass
                 else:
-                    if _apply_photo_date(known[1], edited.created, target_dir, mtime):
+                    if _apply_photo_date(known[1], extra.created, target_dir, mtime):
                         progress.files_changed += 1
                     return  # already synced
-            in_immich = _in_immich(edited.manifest_id, edited.checksum)
+            in_immich = _in_immich(extra.manifest_id, extra.checksum)
             if in_immich and current:
                 return
             converts = (sync_config.get("formats", "original") in ("jpg_only", "both")
-                        and heic_converter.is_heic(edited.filename) and heic_converter.can_convert())
+                        and heic_converter.is_heic(extra.filename) and heic_converter.can_convert())
             extra_exts = (".jpg",) if converts else ()
             with synced_lock:
-                path = _edited_path(edited, photo, image_path, known, extra_exts)
+                path = _extra_path(extra, image_path, known, suffix, extra_exts)
                 if path is None:
-                    LOGGER.info("Edited version of %s not saved, a file iCloud Sync did not create "
-                                "has its name", image_path)
+                    LOGGER.info("%s of %s not saved, a file iCloud Sync did not create has its name",
+                                "Edited version" if suffix else "Second file", image_path)
                     foreign_skips[0] += 1
                     return
                 for out in _output_paths(path, extra_exts):
@@ -1830,7 +1840,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                 return
             if sync_config.get("albums", {}).get("deduplicate_hardlinks", True):
                 existing = sync_manifest.find_any_synced_path(
-                    account_id, edited.manifest_id, edited.checksum)
+                    account_id, extra.manifest_id, extra.checksum)
                 # The existing copy may be the converted .jpg
                 link_path = (os.path.splitext(path)[0] + os.path.splitext(existing)[1]
                              if existing else path)
@@ -1844,10 +1854,11 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                         os.remove(link_path)
                     except OSError as e:
                         LOGGER.info("Hardlink failed (%s); falling back to download", e)
-            tasks.append((edited, edited.original_url, path, os.path.basename(path)))
+            tasks.append((extra, extra.original_url, path, os.path.basename(path)))
 
         def _queue_companions(photo, image_path):
             _queue_live(photo, image_path)
+            _queue_pair(photo, image_path)
             _queue_edited(photo, image_path)
 
         for photo in photos:
@@ -2195,7 +2206,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                                 checksum=photo.checksum, size=photo.size, created=photo.created
                             ):
                                 # These belong to a photo already counted
-                                if not isinstance(photo, (LiveVideoAsset, EditedAsset)):
+                                if not isinstance(photo, (LiveVideoAsset, EditedAsset, PairAsset)):
                                     progress.synced_photos += 1
                             else:
                                 progress.failed_photos += 1
