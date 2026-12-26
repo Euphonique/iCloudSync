@@ -1,4 +1,3 @@
-# A little christmas present for all of you. 🎄🎁♥️
 ## iCloud Sync is the successor of [iCloud Photo Sync](https://github.com/Euphonique/iCloudPhotoSync).
 ## Coming from there? See [Moving from iCloud Photo Sync](#moving-from-icloud-photo-sync).
 
