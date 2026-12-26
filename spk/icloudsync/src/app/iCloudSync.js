@@ -1597,6 +1597,19 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                     if (data.current_album) progressText += " (" + data.current_album + ")";
                     statusMsg = progressText;
                 }
+                // Downloading pauses while an album's files go to Immich
+                var up = data.immich;
+                if (up) {
+                    var fmtSize = SYNO.SDS.iCloudSync.Drive.fmtSize;
+                    pct = up.bytes_total > 0 ? Math.min(100, Math.floor(up.bytes_done * 100 / up.bytes_total)) : 0;
+                    progressText = SYNO.SDS.iCloudSync._T("overview:progress_immich", [pct, up.done.toLocaleString("de-DE"),
+                        up.total.toLocaleString("de-DE"), fmtSize(up.bytes_done), fmtSize(up.bytes_total), up.album]);
+                    if (up.seconds_left !== null) {
+                        progressText += " " + SYNO.SDS.iCloudSync._T("overview:progress_immich_left",
+                            [SYNO.SDS.iCloudSync.whenText(Math.floor(Date.now() / 1000) + up.seconds_left)]);
+                    }
+                    statusMsg = progressText;
+                }
                 // Keep the status card's subtitle empty — the progress bar
                 // below holds the detailed state, so the subtitle duplicating
                 // it is just noise.
@@ -1605,7 +1618,7 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
 
                 var progWrap = Ext.get("ics-sync-progress");
                 if (progWrap) {
-                    if (data.total_photos > 0) {
+                    if (data.total_photos > 0 || up) {
                         progWrap.dom.style.display = "";
                         var fill = progWrap.dom.querySelector(".ics-sync-progress-fill");
                         var ptxt = progWrap.dom.querySelector(".ics-sync-progress-text");
