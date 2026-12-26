@@ -649,7 +649,10 @@ class PyiCloudService:
                 )
             # Import here to avoid circular imports
             from pyicloud_ipd.services.photos import PhotosService
-            self._photos = PhotosService(service_root, self.session, self.params)
+            self._photos = PhotosService(
+                service_root, self.session, self.params,
+                # Only for the classic Shared Albums, not every account has it
+                shared_streams_url=self._webservices.get("sharedstreams", {}).get("url"))
         return self._photos
 
     def __str__(self):

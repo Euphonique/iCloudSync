@@ -14,11 +14,13 @@ Built with the [SynoCommunity/spksrc](https://github.com/SynoCommunity/spksrc) c
 - **Photos and iCloud Drive in one app** — one sign-in per Apple ID; switch each service on or off per account
 - **iCloud Drive sync** — download only, or both ways: changes on the NAS go back to iCloud — see [iCloud Drive](#icloud-drive)
 - **iCloud Photostream, Albums & Shared Libraries** — incremental sync with deduplication via hardlinks
+- **Shared Albums** — classic ones and those with original files, own and joined — see [Shared Albums](#shared-albums)
 - **Immich integration** — upload photos straight into your Immich server (albums, favorites, Live Photos and locations included), or let Immich rescan an external library after each sync — see [Immich](#immich)
 - **Multi-account** — several Apple IDs side by side, each with its own settings
 - **Parallel downloads** — 1/2/4/6/8 configurable per account
 - **Folder structure** — year / year-month / year-month-day / flat
 - **Album folders** — Apple's folder tree is kept on disk and shown as a collapsible tree; a folder's checkbox selects every album below it
+- **Shared Library photos in your own albums** — Apple's album lists leave them out, the sync finds them
 - **HEIC / JPG conversion** — keep originals, convert, or both
 - **Live Photos** — optionally save the video part as `.MOV` next to the photo (same name, as Synology Photos and Apple's export expect)
 - **Correct file dates** — every file gets the photo's capture date from iCloud, so photos without EXIF date (screenshots, messenger images) sort correctly in Synology Photos and Immich
@@ -190,9 +192,14 @@ If you have ADP enabled, this app cannot access your iCloud Photos and iCloud Dr
 1. Disable ADP: *Settings -> Apple ID -> iCloud -> Advanced Data Protection -> Turn Off*
 2. Enable temporary web access at [icloud.com](https://icloud.com) (grants ~1 hour API access)
 
-### Shared Albums (legacy)
+### Shared Albums
 
-Sadly had to remove the Shared Albums feature from Settings, Albums tab, and sync engine. Legacy Shared Albums use a separate Apple API (sharedstreams.icloud.com) that is not accessible via CloudKit. Use the iCloud Shared Library (iOS 16+) feature instead.
+Tick them in the Albums tab under *Shared Albums*. They are saved to `Shared Albums/<name>` in the target folder. Apple has two kinds:
+
+- *Classic Shared Albums* are photo streams with a web service of their own. Apple only keeps reduced copies there: photos with about 2048 px, videos with 720p. The originals are only with the person who shared them.
+- *Newer Shared Albums* contain the original files.
+
+If someone deletes a Shared Album, the files on the NAS stay and the sync shows a warning until the tick is removed. With the upload to Immich, Shared Albums stay on the NAS unless you choose to upload them too.
 
 ## Privacy & security
 

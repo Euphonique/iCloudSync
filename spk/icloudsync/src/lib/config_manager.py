@@ -432,6 +432,9 @@ def get_sync_config(account_id):
             "enabled": False,
             "folder_structure": "year_month",
         },
+        "shared_albums": {
+            "selected": {},  # id of the shared album -> True/False
+        },
         "filenames": "original",  # original, date_based
         "conflict": "skip",  # skip, overwrite, rename
         "formats": "original",  # original, jpg_only, both
@@ -487,6 +490,8 @@ def get_immich_settings(account_id):
                 "library_id": "", "library_name": "",
                 # upload mode: what to carry over besides the file
                 "sync_albums": True, "sync_favorites": True, "sync_location": True,
+                # Mostly reduced copies of photos Immich already has
+                "upload_shared_albums": False,
                 # off: delete the file in the target folder once Immich has it
                 "keep_local_copy": True}
     try:
@@ -594,8 +599,9 @@ def set_album_sync(account_id, album_name, enabled, library=None):
     """Toggle sync for a specific album."""
     with _locked(_sync_config_path(account_id) + ".lock"):
         config = get_sync_config(account_id)
-        if library == "shared":
-            config.setdefault("shared_library", {}).setdefault("selected", {})[album_name] = enabled
+        section = {"shared": "shared_library", "shared_albums": "shared_albums"}.get(library)
+        if section:
+            config.setdefault(section, {}).setdefault("selected", {})[album_name] = enabled
         else:
             config["albums"]["selected"][album_name] = enabled
         save_sync_config(account_id, config)
