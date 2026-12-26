@@ -168,6 +168,8 @@ def _login(params):
     config_manager.update_account(account["id"], {
         "status": "authenticated",
         "authenticated_at": int(time.time()),
+        # The old date would warn about the new session
+        "trust_expires": client.api.trust_expires if client.api else None,
     })
     config_manager.clear_pending_password(account["id"])
     notifier.clear_all_markers(account["id"])
@@ -267,6 +269,8 @@ def _verify_2fa(params):
     config_manager.update_account(account_id, {
         "status": "authenticated",
         "authenticated_at": int(time.time()),
+        # The old date would warn about the new session
+        "trust_expires": client.api.trust_expires if client.api else None,
     })
     config_manager.clear_pending_password(account_id)
     notifier.clear_all_markers(account_id)
