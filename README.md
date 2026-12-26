@@ -21,6 +21,8 @@ Built with the [SynoCommunity/spksrc](https://github.com/SynoCommunity/spksrc) c
 - **Album folders** — Apple's folder tree is kept on disk and shown as a collapsible tree; a folder's checkbox selects every album below it
 - **HEIC / JPG conversion** — keep originals, convert, or both
 - **Live Photos** — optionally save the video part as `.MOV` next to the photo (same name, as Synology Photos and Apple's export expect)
+- **RAW+JPEG pairs** — optionally save the second file of a pair next to the first
+- **Edited photos and videos** — optionally save the version edited in the Photos app (crop, filter, corrections) as `_edited` next to the original
 - **Correct file dates** — every file gets the photo's capture date from iCloud, so photos without EXIF date (screenshots, messenger images) sort correctly in Synology Photos and Immich
 - **Apple 2FA** via trusted-device push or SMS fallback
 - **Native DSM UI** — built with SYNO.ux components

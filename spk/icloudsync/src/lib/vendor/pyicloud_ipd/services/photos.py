@@ -243,7 +243,28 @@ class PhotoAsset:
         live = m.get("resOriginalVidComplRes", {}).get("value", {})
         self.is_live = bool(live.get("downloadURL")) and not self.is_video
 
+        # RAW+JPEG pair of a camera: the second file is a resource of its own
+        self.is_pair = bool(m.get("resOriginalAltRes", {}).get("value", {}).get("downloadURL"))
+
+        # Edited in the Photos app: Apple keeps the result as a separate
+        # resource of the asset record, the original stays in the master
+        edited = a.get(self._edited_prefix + "Res", {}).get("value", {})
+        self.is_edited = bool(edited.get("downloadURL"))
+
         self.is_favorite = bool(a.get("isFavorite", {}).get("value"))
+
+    @property
+    def _edited_prefix(self):
+        """Fields of the edited version.
+
+        An edited video also has a still under the name for photos, and
+        is_video misses the type public.mpeg-4. So a full-size video counts,
+        unless it belongs to a Live Photo.
+        """
+        video = self.is_video or (
+            "resVidFullRes" in (self._asset or {}).get("fields", {})
+            and "resOriginalVidComplRes" not in self._master.get("fields", {}))
+        return "resVidFull" if video else "resJPEGFull"
 
     @property
     def location(self):
@@ -292,6 +313,14 @@ class PhotoAsset:
         m = self._master.get("fields", {})
         orig = m.get("resOriginalRes", {}).get("value", {})
         return self._fix_url(orig.get("downloadURL"))
+
+    def renew(self, record):
+        """Take over a freshly fetched record. False if it has no file."""
+        res = record.get("fields", {}).get("resOriginalRes", {}).get("value", {})
+        if not res.get("downloadURL"):
+            return False
+        self._master = record
+        return True
 
     def to_dict(self):
         """Serializable dict for JSON responses."""
@@ -342,6 +371,89 @@ class LiveVideoAsset(PhotoAsset):
 
     def __repr__(self):
         return "<LiveVideoAsset: %s>" % self.filename
+
+
+class PairAsset(PhotoAsset):
+    """The second file of a RAW+JPEG pair (resOriginalAltRes): the JPEG if
+    the RAW is the original, or the other way round.
+
+    Shares the master record with the original, like LiveVideoAsset.
+    """
+
+    _EXTENSIONS = {"public.jpeg": ".JPG", "public.heic": ".HEIC", "public.heif": ".HEIF",
+                   "public.png": ".PNG", "public.tiff": ".TIF",
+                   "com.adobe.raw-image": ".DNG", "com.canon.cr2-raw-image": ".CR2",
+                   "com.canon.cr3-raw-image": ".CR3", "com.canon.crw-raw-image": ".CRW",
+                   "com.fuji.raw-image": ".RAF", "com.nikon.raw-image": ".NEF",
+                   "com.nikon.nrw-raw-image": ".NRW", "com.olympus.raw-image": ".ORF",
+                   "com.olympus.or-raw-image": ".ORF", "com.panasonic.rw2-raw-image": ".RW2",
+                   "com.pentax.raw-image": ".PEF", "com.sony.arw-raw-image": ".ARW"}
+
+    def _parse(self):
+        super()._parse()
+        m = self._master.get("fields", {})
+        res = m.get("resOriginalAltRes", {}).get("value", {})
+        self.item_type = m.get("resOriginalAltFileType", {}).get("value", "")
+        self.filename = os.path.splitext(self.filename)[0] + self._EXTENSIONS.get(self.item_type, ".RAW")
+        self.width = m.get("resOriginalAltWidth", {}).get("value", 0)
+        self.height = m.get("resOriginalAltHeight", {}).get("value", 0)
+        self.size = res.get("size", 0)
+        self.checksum = res.get("fileChecksum", "")
+        self.is_live = False
+        self.manifest_id = self.id + "#pair"
+
+    @property
+    def original_url(self):
+        res = self._master.get("fields", {}).get("resOriginalAltRes", {}).get("value", {})
+        return self._fix_url(res.get("downloadURL"))
+
+    def __repr__(self):
+        return "<PairAsset: %s>" % self.filename
+
+
+class EditedAsset(PhotoAsset):
+    """The edited version of a photo or video (resJPEGFullRes or
+    resVidFullRes of the asset record).
+
+    Its id is the asset record, because that is the record to look up for a
+    fresh download URL. The manifest key is based on the photo's own id.
+    """
+
+    _EXTENSIONS = {"public.jpeg": ".JPG", "public.heic": ".HEIC",
+                   "public.heif": ".HEIF", "public.png": ".PNG",
+                   "com.apple.quicktime-movie": ".MOV", "public.mpeg-4": ".MP4"}
+
+    def _parse(self):
+        super()._parse()
+        self.manifest_id = self.id + "#edited"
+        self.id = self._asset.get("recordName", "")
+        a = self._asset.get("fields", {})
+        prefix = self._edited_prefix
+        res = a.get(prefix + "Res", {}).get("value", {})
+        self.item_type = a.get(prefix + "FileType", {}).get("value", "")
+        self.filename = (os.path.splitext(self.filename)[0] + "_edited"
+                         + self._EXTENSIONS.get(self.item_type, ".MOV" if prefix == "resVidFull" else ".JPG"))
+        self.width = a.get(prefix + "Width", {}).get("value", 0)
+        self.height = a.get(prefix + "Height", {}).get("value", 0)
+        self.size = res.get("size", 0)
+        self.checksum = res.get("fileChecksum", "")
+        self.is_live = False
+
+    @property
+    def original_url(self):
+        res = self._asset.get("fields", {}).get(self._edited_prefix + "Res", {}).get("value", {})
+        return self._fix_url(res.get("downloadURL"))
+
+    def renew(self, record):
+        res = record.get("fields", {}).get(self._edited_prefix + "Res", {}).get("value", {})
+        if not res.get("downloadURL"):
+            return False
+        self._asset = record
+        self._parse()  # edited again in the meantime: new size and checksum
+        return True
+
+    def __repr__(self):
+        return "<EditedAsset: %s>" % self.filename
 
 
 class PhotosService:
@@ -491,7 +603,7 @@ class PhotosService:
     _LOOKUP_CHUNK_DELAY = 2
 
     def batch_refresh_photo_urls(self, photos, zone_id=None):
-        """Re-fetch master records for multiple photos to get fresh URLs.
+        """Re-fetch the records of multiple photos to get fresh URLs.
 
         Returns dict of photo.id -> fresh_url for successfully refreshed
         photos. Raises on session/auth errors so the caller can re-auth.
@@ -534,13 +646,9 @@ class PhotosService:
                 if fields.get("isDeleted", {}).get("value"):
                     total_deleted += 1
                     continue
-                orig = fields.get(
-                    "resOriginalRes", {}).get("value", {})
-                url = orig.get("downloadURL")
-                if url:
-                    for obj in photo_map[rn]:
-                        obj._master = record
-                    result[rn] = PhotoAsset._fix_url(url)
+                renewed = [obj for obj in photo_map[rn] if obj.renew(record)]
+                if renewed:
+                    result[rn] = renewed[0].original_url
                 else:
                     total_no_url += 1
             if records and chunk_errors == len(records) and not result:
