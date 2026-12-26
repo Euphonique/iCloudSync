@@ -7,11 +7,14 @@ response body.
 """
 import datetime
 import hashlib
+import io
 import logging
 import os
+import time
 import urllib.parse
 
 import requests
+from urllib3.filepost import encode_multipart_formdata
 
 LOGGER = logging.getLogger(__name__)
 
@@ -58,7 +61,42 @@ class _Session(requests.Session):
             prepared_request.headers.pop("x-api-key", None)
 
 
+class _FileForm:
+    """A multipart form with one file, read from disk while it is sent.
+
+    requests' own files= loads the whole file into memory, twice. That is
+    too much for videos of several GB.
+    """
+
+    def __init__(self, fields, name, filename, f):
+        body, self.content_type = encode_multipart_formdata(
+            list(fields.items()) + [(name, (filename, b"", "application/octet-stream"))])
+        boundary = self.content_type.partition("boundary=")[2]
+        tail = ("\r\n--%s--\r\n" % boundary).encode("latin-1")
+        size = os.fstat(f.fileno()).st_size
+        self._parts = [io.BytesIO(body[:-len(tail)]), f, io.BytesIO(tail)]
+        self._len = len(body) + size
+
+    def __len__(self):
+        return self._len
+
+    def __iter__(self):
+        return iter(lambda: self.read(1024 * 1024), b"")
+
+    def read(self, size=-1):
+        while self._parts:
+            data = self._parts[0].read(size)
+            if data:
+                return data
+            self._parts.pop(0)
+        return b""
+
+
 class ImmichClient:
+    # Seconds to wait before each new attempt when the connection fails;
+    # nobody waits for the connection test in the settings
+    retry_waits = ()
+
     def __init__(self, url, api_key, timeout=_TIMEOUT):
         self.base = normalize_url(url) + "/api"
         if not api_key:
@@ -67,7 +105,29 @@ class ImmichClient:
         self.session.headers.update({"x-api-key": api_key, "Accept": "application/json"})
         self.timeout = timeout
 
+    def pause(self, seconds):
+        """Wait before a new attempt. False: give up instead."""
+        time.sleep(seconds)
+        return True
+
     def _request(self, method, path, **kwargs):
+        for wait in self.retry_waits:
+            try:
+                return self._request_once(method, path, **kwargs)
+            except ImmichError as e:
+                if e.kind != "connection" or not self.pause(wait):
+                    raise
+                LOGGER.info("Immich: %s — trying again", e)
+        return self._request_once(method, path, **kwargs)
+
+    def _request_once(self, method, path, upload=None, **kwargs):
+        """upload: (path, filename, form fields) of a file to send."""
+        if upload:
+            local_path, filename, fields = upload
+            with open(local_path, "rb") as f:
+                form = _FileForm(fields, "assetData", filename, f)
+                headers = dict(kwargs.pop("headers", {}), **{"Content-Type": form.content_type})
+                return self._request_once(method, path, data=form, headers=headers, **kwargs)
         try:
             kwargs.setdefault("timeout", self.timeout)
             r = self.session.request(method, self.base + path, **kwargs)
@@ -81,6 +141,9 @@ class ImmichClient:
             raise ImmichError("permission", "API key lacks a permission or admin rights (HTTP 403)")
         if r.status_code == 404:
             raise ImmichError("not_found", "Not found on the Immich server (HTTP 404): %s" % path)
+        if r.status_code in (502, 503, 504):
+            # A proxy in front of Immich, or Immich while it starts
+            raise ImmichError("connection", "Immich not available (HTTP %d)" % r.status_code)
         if r.status_code >= 400:
             raise ImmichError("server", "Immich answered HTTP %d for %s" % (r.status_code, path))
         if r.status_code == 204 or not r.content:
@@ -120,11 +183,10 @@ class ImmichClient:
         fields = {"fileCreatedAt": when, "fileModifiedAt": when, "filename": filename}
         if live_video_id:
             fields["livePhotoVideoId"] = live_video_id
-        with open(path, "rb") as f:
-            data = self._request(
-                "POST", "/assets", data=fields,
-                files={"assetData": (filename, f, "application/octet-stream")},
-                headers={"x-immich-checksum": sha1}, timeout=_UPLOAD_TIMEOUT)
+        # Sending it again is safe: Immich knows the file by its checksum
+        data = self._request(
+            "POST", "/assets", upload=(path, filename, fields),
+            headers={"x-immich-checksum": sha1}, timeout=_UPLOAD_TIMEOUT)
         return data.get("id"), data.get("status")
 
     def set_favorite(self, asset_ids):
@@ -147,7 +209,8 @@ class ImmichClient:
         return albums[0]["id"] if albums else None
 
     def create_album(self, name):
-        return self._request("POST", "/albums", json={"albumName": name})["id"]
+        # Only once: a second attempt could create the album twice
+        return self._request_once("POST", "/albums", json={"albumName": name})["id"]
 
     def add_to_album(self, album_id, asset_ids):
         """Add assets; ones already in the album are reported as errors by

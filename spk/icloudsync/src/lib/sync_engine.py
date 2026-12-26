@@ -1283,12 +1283,16 @@ class _ImmichUploader:
 
     # Errors that concern the server or key, not a single file
     _FATAL = ("connection", "auth", "permission")
+    # Immich restarting or a dropped connection must not end the upload
+    _RETRY_WAITS = (5, 30, 120)
 
     def __init__(self, account_id, settings, progress, target_dir):
         import immich_client
         self.ic = immich_client
         key = config_manager.decrypt_secret(immich_client.SECRET_LABEL, settings["api_key_enc"])
         self.client = immich_client.ImmichClient(settings["url"], key)
+        self.client.retry_waits = self._RETRY_WAITS
+        self.client.pause = self._pause
         self.account_id = account_id
         self.progress = progress
         self.albums = settings.get("sync_albums", True)
@@ -1299,11 +1303,45 @@ class _ImmichUploader:
         self.uploaded = self.duplicates = self.failed = 0
         self.favorited = self.located = self.deleted = 0
         self.broken = None
+        self.offline = False  # broken, but only because Immich is away
+        self.missed = []      # albums to do when it is back
+
+    def _pause(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            if should_stop(self.account_id):
+                return False
+            time.sleep(1)
+        return True
+
+    def _reachable(self):
+        """One attempt, without waiting."""
+        self.client.retry_waits = ()
+        try:
+            self.client.server_version()
+            return True
+        except Exception:
+            return False
+        finally:
+            self.client.retry_waits = self._RETRY_WAITS
 
     def album(self, album_name, folder_key, meta=None):
         """meta: {record_id: (is_favorite, (lat, lon) or None)} of this pass."""
-        if self.broken or should_stop(self.account_id):
+        self.missed.append((album_name, folder_key, meta))
+        self._work()
+
+    def _work(self):
+        if should_stop(self.account_id):
             return
+        if self.offline and self._reachable():
+            LOGGER.info("Immich: reachable again, going on with the upload")
+            self.broken, self.offline = None, False
+        while self.missed and not self.broken and not should_stop(self.account_id):
+            self._album(*self.missed[0])
+            if not self.broken:
+                self.missed.pop(0)
+
+    def _album(self, album_name, folder_key, meta):
         try:
             self._upload_pending(album_name)
             self._extras(meta or {})
@@ -1313,7 +1351,9 @@ class _ImmichUploader:
         except self.ic.ImmichError as e:
             if e.kind in self._FATAL:
                 self.broken = str(e)
-                LOGGER.warning("Immich: upload stopped for this run: %s", e)
+                self.offline = e.kind == "connection"
+                LOGGER.warning("Immich: upload stopped%s: %s",
+                               " until Immich is reachable" if self.offline else " for this run", e)
             else:
                 LOGGER.warning("Immich: album %r: %s", album_name, e)
 
@@ -1365,7 +1405,10 @@ class _ImmichUploader:
             asset_id, status = self.client.upload(
                 row["local_path"], row["filename"], row["created"], sha, live_video_id=live_id)
         except self.ic.ImmichError as e:
-            if e.kind in self._FATAL:
+            # If only this file fails to get through, the others can go on
+            if e.kind in self._FATAL and not (
+                    e.kind == "connection" and not should_stop(self.account_id)
+                    and self._reachable()):
                 raise
             self._fail(row, str(e), sha)
             return
@@ -1486,6 +1529,7 @@ class _ImmichUploader:
                 raise
 
     def finish(self):
+        self._work()  # what was missed while Immich was away
         state = config_manager.get_immich_state(self.account_id)
         state.update({"last_upload_at": int(time.time()), "uploaded": self.uploaded,
                       "duplicates": self.duplicates, "failed": self.failed,
