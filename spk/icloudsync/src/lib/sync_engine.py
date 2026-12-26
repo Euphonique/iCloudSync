@@ -21,6 +21,7 @@ import config_manager
 import fs_mode
 import icloud_client
 import path_guard
+import photo_check
 import sync_manifest
 import heic_converter
 
@@ -1202,6 +1203,7 @@ def _run_sync_locked(account_id):
 
         progress.save()
 
+        completeness = photo_check.RunCheck(account_id)
         heic_convert_failures = []
         uploader = None
         if config_manager.get_immich_settings(account_id)["mode"] == "upload":
@@ -1227,7 +1229,8 @@ def _run_sync_locked(account_id):
                 subfolder=subfolder,
                 client=client,
                 meta=album_meta,
-                immich_done=immich_done
+                immich_done=immich_done,
+                listed=completeness.album(album_name, folder_key, _count)
             )
             if failures:
                 heic_convert_failures.extend(failures)
@@ -1254,6 +1257,7 @@ def _run_sync_locked(account_id):
                 progress.warnings = progress.warnings or []
                 progress.warnings.append(
                     "%d HEIC->JPG conversion(s) failed" % len(heic_convert_failures))
+            completeness.finish(progress)
         _trigger_immich_scan(account_id, progress)
         progress.finished_at = int(time.time())
         progress.save()
@@ -1584,13 +1588,14 @@ def _trigger_immich_scan(account_id, progress):
         LOGGER.exception("Could not save Immich state")
 
 
-def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, progress, folder_key, subfolder, client=None, meta=None, immich_done=None):
+def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, progress, folder_key, subfolder, client=None, meta=None, immich_done=None, listed=None):
     """Sync a single album.
 
     meta: if a dict, filled with {record_id: (is_favorite, location)} of
     every photo seen, for the Immich upload.
     immich_done: {record_id: iCloud checksum} of photos already in Immich
     when the local copy is deleted after upload — they need no download.
+    listed: photo_check album that notes every photo seen or blocked.
     """
 
     def _in_immich(record_id, checksum):
@@ -1762,6 +1767,8 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                 LOGGER.debug("Skipped (pagination duplicate): %s in %s", photo.filename, album_name)
                 continue
             seen_record_ids.add(photo.id)
+            if listed is not None:
+                listed.add(photo)
             if meta is not None:
                 meta[photo.manifest_id] = (photo.is_favorite, photo.location)
 
@@ -1866,6 +1873,8 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                     if final_path is None:
                         LOGGER.info("Not saved, a file iCloud Sync did not create has this name: %s", dest_path)
                         foreign_skips[0] += 1
+                        if listed is not None:
+                            listed.blocked.add(photo.id)
                         progress.skipped_photos += 1
                         progress.save_throttled()
                         continue

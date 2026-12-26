@@ -41,6 +41,7 @@ _CATALOG = [
     ("heic_failed", r"(\d+) HEIC->JPG conversion\(s\) failed"),
     ("immich_stopped", r"Immich upload stopped: (.+)"),
     ("immich_failed_files", r"(\d+) file\(s\) could not be uploaded to Immich"),
+    ("photos_missing", r"(\d+) of (\d+) photos are missing on the NAS: (.+)"),
     ("immich_scan_failed", r"Immich library scan failed: (.+)"),
     ("local_deletions_held_back", r"(\d+) deletions on the NAS held back"),
     ("changes_held_back", r"(\d+) changes from iCloud held back"),
