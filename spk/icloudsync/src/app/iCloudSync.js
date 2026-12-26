@@ -1602,6 +1602,8 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                 // it is just noise.
                 self._setSyncingState(SYNO.SDS.iCloudSync._T("overview:status_syncing"), "");
                 self.appWin.statusBar.body.update(Ext.util.Format.htmlEncode(statusMsg));
+                // Warnings of the running sync, e.g. too little free space
+                self._updateStatsFromData(data);
 
                 var progWrap = Ext.get("ics-sync-progress");
                 if (progWrap) {

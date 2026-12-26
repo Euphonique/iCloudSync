@@ -23,6 +23,7 @@ import icloud_client
 import path_guard
 import sync_manifest
 import heic_converter
+import photo_space
 
 LOGGER = logging.getLogger("sync_engine")
 
@@ -667,6 +668,8 @@ class SyncProgress:
         self.synced_photos = 0
         self.skipped_photos = 0
         self.failed_photos = 0
+        # Photos Apple listed: {(folder_key, album_name): number}
+        self.listed = {}
         self.started_at = 0
         self.finished_at = 0
         self.error = ""
@@ -1212,6 +1215,8 @@ def _run_sync_locked(account_id):
                 LOGGER.warning("Immich: upload not possible: %s", e)
                 progress.warnings = progress.warnings or []
                 progress.warnings.append("Immich upload not possible: %s" % e)
+        photo_space.check(account_id, photos_svc, plan, sync_config, target_dir, SHARED_DIR,
+                          progress, keep_local=not uploader or uploader.keep_local)
         for album_name, folder_key, subfolder, _count, _latest in plan:
             if should_stop(account_id):
                 break
@@ -1244,6 +1249,7 @@ def _run_sync_locked(account_id):
             progress.status = "error"
         else:
             progress.status = "complete"
+            photo_space.finished(account_id, plan, target_dir, SHARED_DIR, progress)
             if heic_convert_failures:
                 LOGGER.warning(
                     "%d HEIC file(s) could not be converted to JPG. "
@@ -2340,5 +2346,6 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
         album_name, perf["batches"], perf["pairs"],
         perf["fetch_wait"], perf["local"], perf["exists_calls"], perf["exists_time"]
     )
+    progress.listed[(folder_key, album_name)] = perf["pairs"]
 
     return heic_convert_failures
