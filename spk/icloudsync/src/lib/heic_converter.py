@@ -12,10 +12,12 @@ Fallback chain (in order):
 import logging
 import os
 import platform
+import re
 import shutil
 import subprocess
 
 import fs_mode
+import heif_images
 
 LOGGER = logging.getLogger("heic_converter")
 
@@ -164,8 +166,51 @@ def can_convert():
     return _BACKEND is not None or _PILLOW_OK
 
 
+def has_more_images(heic_path):
+    """Does the file hold other full images besides the main one? They are
+    not in the JPG."""
+    found = heif_images.main_image(heic_path)
+    return bool(found and found[1] > 1)
+
+
+def _numbered(jpg_path):
+    """{number: path} of the files heif-convert writes instead of jpg_path
+    ("a.jpg" -> "a-1.jpg", "a-2.jpg") if a HEIC holds several images."""
+    folder, name = os.path.split(jpg_path)
+    stem, ext = os.path.splitext(name)
+    pattern = re.compile(re.escape(stem) + r"-(\d+)" + re.escape(ext))
+    found = {}
+    for entry in os.listdir(folder or "."):
+        m = pattern.fullmatch(entry)
+        if m:
+            found[int(m.group(1))] = os.path.join(folder, entry)
+    return found
+
+
+def _remove_numbered(jpg_path):
+    try:
+        for path in _numbered(jpg_path).values():
+            os.remove(path)
+    except OSError as e:
+        LOGGER.warning("Could not remove a temporary file of %s: %s", jpg_path, e)
+
+
+def _keep_main_image(heic_path, jpg_path):
+    """Several images were written: the main one becomes jpg_path. False if
+    it is not certain which one that is."""
+    numbered = _numbered(jpg_path)
+    main = heif_images.main_image(heic_path)
+    if not main or sorted(numbered) != list(range(1, main[1] + 1)):
+        return False
+    os.replace(numbered[main[0]], jpg_path)
+    LOGGER.info("%s holds %d images, the JPG shows the main one", heic_path, main[1])
+    return True
+
+
 def convert_to_jpg(heic_path, jpg_path=None, quality=85, mtime=None):
     """Convert HEIC to JPG. Returns output path on success, None on failure.
+
+    If the HEIC holds several images, the JPG shows the main one.
 
     The JPG is written under a hidden name and gets its date (mtime,
     seconds) before it is renamed: Synology Photos may read it the moment
@@ -181,6 +226,10 @@ def convert_to_jpg(heic_path, jpg_path=None, quality=85, mtime=None):
     for p in (tmp_path, jpg_path):
         if os.path.islink(p):
             os.remove(p)  # converters would write through a link
+    # Only then numbered files are written, and the folder has to be searched
+    several = heif_images.main_image(heic_path) != (1, 1)
+    if several:
+        _remove_numbered(tmp_path)  # leftovers, and links like above
 
     result = None
     if _BACKEND:
@@ -190,6 +239,8 @@ def convert_to_jpg(heic_path, jpg_path=None, quality=85, mtime=None):
             result = _convert_pillow(heic_path, tmp_path, quality)
     elif _PILLOW_OK:
         result = _convert_pillow(heic_path, tmp_path, quality)
+    if several or not result:
+        _remove_numbered(tmp_path)
     if not result:
         try:
             os.remove(tmp_path)
@@ -230,7 +281,9 @@ def _convert_cli(heic_path, jpg_path, quality):
 
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=180, env=env)
-        if result.returncode == 0 and os.path.isfile(jpg_path):
+        if result.returncode == 0 and (os.path.isfile(jpg_path)
+                                       or _BACKEND["cmd"] == "heif-convert"
+                                       and _keep_main_image(heic_path, jpg_path)):
             fs_mode.ensure_readable(jpg_path)
             LOGGER.info("Converted %s -> %s (%s/%s)", heic_path, jpg_path,
                         _BACKEND["cmd"], _BACKEND["source"])
