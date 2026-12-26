@@ -7,6 +7,7 @@ in the lib/handlers/ directory.
 """
 import json
 import os
+import re
 import sys
 import cgi
 import urllib.parse
@@ -93,8 +94,16 @@ def _is_icloud_url(url):
     Whoever fetches it must not follow redirects: they could lead anywhere.
     """
     try:
+        from urllib3.util import parse_url
         parsed = urllib.parse.urlparse(url)
         host = (parsed.hostname or "").lower()
+        # requests finds the host with urllib3, which reads some addresses
+        # differently ("https://other\@x.icloud-content.com"): both have to
+        # see the same one, and nothing the two could disagree about is let in
+        if (re.search(r"[\\\s\x00-\x1f\x7f]", url) or "@" in parsed.netloc
+                or parsed.port not in (None, 443)
+                or (parse_url(url).host or "").lower() != host):
+            return False
         # China accounts are served from icloud-content.com.cn
         return (
             parsed.scheme == "https"
@@ -204,7 +213,11 @@ def download_zip(raw_body):
     """Stream a ZIP bundle of multiple iCloud assets. Expects JSON POST body:
     {"items": [{"url": "...", "filename": "..."}, ...], "zipname": "photos.zip"}
     """
-    import zipfile, io, requests
+    import shutil
+    import tempfile
+    import zipfile
+    import requests
+    import config_manager
     try:
         payload = json.loads(raw_body or "{}")
         items = payload.get("items") or []
@@ -224,7 +237,8 @@ def download_zip(raw_body):
         print("No valid items")
         return
 
-    buf = io.BytesIO()
+    # On disk, not in memory: the selection can be many GB
+    buf = tempfile.TemporaryFile(dir=config_manager.PKG_VAR)
     used = {}
     failed = []
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED, allowZip64=True) as zf:
@@ -240,18 +254,21 @@ def download_zip(raw_body):
                 else:
                     name = "%s_%d" % (raw_name, n)
             try:
-                resp = requests.get(it["url"], timeout=60, allow_redirects=False)
+                resp = requests.get(it["url"], timeout=60, stream=True, allow_redirects=False)
                 if resp.status_code != 200:
                     failed.append(raw_name)
                     continue
-                zf.writestr(name, resp.content)
+                with zf.open(name, "w", force_zip64=True) as dst:
+                    for chunk in resp.iter_content(chunk_size=1024 * 1024):
+                        dst.write(chunk)
             except Exception:
                 failed.append(raw_name)
                 continue
 
-    data = buf.getvalue()
+    size = buf.seek(0, os.SEEK_END)
+    buf.seek(0)
     sys.stdout.buffer.write(b"Content-Type: application/zip\r\n")
-    sys.stdout.buffer.write(("Content-Length: %d\r\n" % len(data)).encode())
+    sys.stdout.buffer.write(("Content-Length: %d\r\n" % size).encode())
     sys.stdout.buffer.write(
         ('Content-Disposition: attachment; filename="%s"\r\n' % zipname).encode()
     )
@@ -261,7 +278,7 @@ def download_zip(raw_body):
         safe_list = ",".join(nm.encode("ascii", "replace").decode("ascii") for nm in failed)
         sys.stdout.buffer.write(("X-Export-Failed: %s\r\n" % safe_list).encode())
     sys.stdout.buffer.write(b"\r\n")
-    sys.stdout.buffer.write(data)
+    shutil.copyfileobj(buf, sys.stdout.buffer, 1024 * 1024)
 
 
 def _log_sanitizer():
