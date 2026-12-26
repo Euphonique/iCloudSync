@@ -1637,8 +1637,9 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
     foreign_skips = [0]
 
     def _own_file(path, record_id):
-        if record_id.endswith(sync_manifest.LIVE_SUFFIX):
-            record_id = record_id[:-len(sync_manifest.LIVE_SUFFIX)]
+        for suffix in (sync_manifest.LIVE_SUFFIX, sync_manifest.EDITED_SUFFIX):
+            if record_id.endswith(suffix):
+                record_id = record_id[:-len(suffix)]
         file_owners.setdefault(path.lower(), set()).add(record_id)
 
     for r in sync_manifest.all_rows(account_id):
@@ -1648,8 +1649,10 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
     # Lowercased directory listings for case-insensitive conflict checks
     dir_cache = {}
     # Also save the video part of Live Photos as <name>.MOV
-    from pyicloud_ipd.services.photos import LiveVideoAsset
+    from pyicloud_ipd.services.photos import EditedAsset, LiveVideoAsset
     live_enabled = bool(sync_config.get("live_photos", False))
+    # Also save the edited version of a photo or video as <name>_edited.*
+    edited_enabled = bool(sync_config.get("edited_photos", False))
 
     # Track record_ids processed in this run. CloudKit's paginated album
     # queries can return the same record in multiple batches (overlapping
@@ -1754,6 +1757,99 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                 return
             tasks.append((vid, vid.original_url, vpath, os.path.basename(vpath)))
 
+        def _edited_path(edited, photo, image_path, known, extra_exts):
+            """Where to save the edited version, None if the name is taken by
+            a file the sync did not create.
+
+            A saved one keeps its place, also after another edit. Unlike a
+            Live Photo's video it needs a free name: IMG_1.HEIC and IMG_1.JPG
+            can both be edited.
+            """
+            ext = os.path.splitext(edited.filename)[1]
+            if known:
+                path = os.path.splitext(known[1])[0] + ext
+                if os.path.lexists(known[1]) or not _name_taken(path, dir_cache):
+                    return path
+            path = os.path.splitext(image_path)[0] + "_edited" + ext
+            config = sync_config
+            if any(file_owners.get(o.lower(), set()) - {photo.id}
+                   for o in _output_paths(path, extra_exts)):
+                config = dict(sync_config, conflict="rename")
+            return _resolve_conflict(path, config, synced_this_run, dir_cache, extra_exts)
+
+        def _queue_edited(photo, image_path):
+            """Queue the edited version of a photo next to its original.
+
+            Called like _queue_live. If the edit is undone in iCloud, the
+            file stays, like photos deleted there.
+            """
+            if not (edited_enabled and getattr(photo, "is_edited", False) and image_path):
+                return
+            edited = EditedAsset(photo._master, photo._asset)
+            if edited.manifest_id in seen_record_ids:
+                return
+            seen_record_ids.add(edited.manifest_id)
+            if meta is not None:
+                meta[edited.manifest_id] = (photo.is_favorite, photo.location)
+
+            def _save_row(path):
+                return sync_manifest.mark_synced(
+                    account_id, edited.manifest_id, album_name, edited.filename, path,
+                    checksum=edited.checksum, size=edited.size, created=edited.created)
+
+            known = synced_checksums.get(edited.manifest_id)
+            current = bool(known) and known[0] == edited.checksum
+            if current:
+                try:
+                    mtime = os.stat(known[1]).st_mtime
+                except OSError:
+                    pass
+                else:
+                    if _apply_photo_date(known[1], edited.created, target_dir, mtime):
+                        progress.files_changed += 1
+                    return  # already synced
+            in_immich = _in_immich(edited.manifest_id, edited.checksum)
+            if in_immich and current:
+                return
+            converts = (sync_config.get("formats", "original") in ("jpg_only", "both")
+                        and heic_converter.is_heic(edited.filename) and heic_converter.can_convert())
+            extra_exts = (".jpg",) if converts else ()
+            with synced_lock:
+                path = _edited_path(edited, photo, image_path, known, extra_exts)
+                if path is None:
+                    LOGGER.info("Edited version of %s not saved, a file iCloud Sync did not create "
+                                "has its name", image_path)
+                    foreign_skips[0] += 1
+                    return
+                for out in _output_paths(path, extra_exts):
+                    synced_this_run.add(out)
+                    _remember_name(out, dir_cache)
+                    _own_file(out, photo.id)
+            if in_immich:
+                _save_row(path)
+                return
+            if sync_config.get("albums", {}).get("deduplicate_hardlinks", True):
+                existing = sync_manifest.find_any_synced_path(
+                    account_id, edited.manifest_id, edited.checksum)
+                # The existing copy may be the converted .jpg
+                link_path = (os.path.splitext(path)[0] + os.path.splitext(existing)[1]
+                             if existing else path)
+                if existing and not os.path.lexists(link_path):
+                    try:
+                        path_guard.check(target_dir, existing)
+                        path_guard.check_parent(target_dir, link_path)
+                        os.link(existing, link_path)
+                        if _save_row(link_path):
+                            return
+                        os.remove(link_path)
+                    except OSError as e:
+                        LOGGER.info("Hardlink failed (%s); falling back to download", e)
+            tasks.append((edited, edited.original_url, path, os.path.basename(path)))
+
+        def _queue_companions(photo, image_path):
+            _queue_live(photo, image_path)
+            _queue_edited(photo, image_path)
+
         for photo in photos:
             if should_stop(account_id):
                 break
@@ -1786,12 +1882,12 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                         # Don't increment skipped_photos — these are already
                         # counted in the manifest pre-seed at sync start.
                         progress.save_throttled()
-                        _queue_live(photo, existing_path)
+                        _queue_companions(photo, existing_path)
                         continue
                     elif _in_immich(photo.id, photo.checksum):
                         # Local copy deleted after the upload — nothing to do
                         progress.save_throttled()
-                        _queue_live(photo, existing_path)
+                        _queue_companions(photo, existing_path)
                         continue
                     elif _name_taken(existing_path, dir_cache):
                         # A case variant took the slot (e.g. Synology Drive
@@ -1851,7 +1947,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                     sync_manifest.mark_synced(
                         account_id, photo.manifest_id, album_name, filename, dest_path,
                         checksum=photo.checksum, size=photo.size, created=photo.created)
-                    _queue_live(photo, dest_path)
+                    _queue_companions(photo, dest_path)
                     continue
 
                 extra_exts = ((".jpg",) if converts else ()) +                     ((".MOV",) if live_enabled and photo.is_live else ())
@@ -1914,7 +2010,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                         progress.synced_photos += 1
                         progress.save_throttled()
                         LOGGER.debug("Hardlinked %s -> %s", existing, link_path)
-                        _queue_live(photo, link_path)
+                        _queue_companions(photo, link_path)
                         continue
                     except OSError as e:
                         LOGGER.info("Hardlink failed (%s); falling back to download", e)
@@ -1933,7 +2029,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                 with synced_lock:
                     synced_this_run.add(final_path)
             tasks.append((photo, download_url, final_path, filename))
-            _queue_live(photo, final_path)
+            _queue_companions(photo, final_path)
 
         perf["local"] += time.time() - _t_local
 
@@ -2098,8 +2194,8 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                                 account_id, photo.manifest_id, album_name, fname, fpath,
                                 checksum=photo.checksum, size=photo.size, created=photo.created
                             ):
-                                # Live videos belong to a photo already counted
-                                if not isinstance(photo, LiveVideoAsset):
+                                # These belong to a photo already counted
+                                if not isinstance(photo, (LiveVideoAsset, EditedAsset)):
                                     progress.synced_photos += 1
                             else:
                                 progress.failed_photos += 1
