@@ -42,6 +42,10 @@ _SECRET_KV_RE = re.compile(
     r"session[_-]?id|srp[_-]?[a-z]*|dsid)"
     r"\s*[:=]\s*['\"]?([^\s,&'\")}]+)",
 )
+# File names may hold line breaks. A line that then starts like an entry of
+# its own would be shown as one, even to the user of another account.
+_ODD_BREAK_RE = re.compile("\r\n?|[\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
+_FAKE_ENTRY_RE = re.compile(r"\n(?=\d{4}-\d{2}-\d{2}\s)")
 _BEARER_RE = re.compile(r"(?i)\bBearer\s+\S+")
 
 
@@ -93,7 +97,8 @@ class RedactingFormatter(logging.Formatter):
     def format(self, record):
         if not hasattr(record, "acct"):
             record.acct = ""  # a handler without _AccountFilter
-        return redact(super().format(record))
+        text = _ODD_BREAK_RE.sub("\n", super().format(record))
+        return redact(_FAKE_ENTRY_RE.sub("\n  ", text))
 
 
 def configured_level():

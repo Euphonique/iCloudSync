@@ -48,12 +48,22 @@ def normalize_url(url):
     return url
 
 
+class _Session(requests.Session):
+    """On a redirect to another server, requests only drops the headers it
+    knows (Authorization). The API key must not go there either."""
+
+    def rebuild_auth(self, prepared_request, response):
+        super().rebuild_auth(prepared_request, response)
+        if self.should_strip_auth(response.request.url, prepared_request.url):
+            prepared_request.headers.pop("x-api-key", None)
+
+
 class ImmichClient:
     def __init__(self, url, api_key, timeout=_TIMEOUT):
         self.base = normalize_url(url) + "/api"
         if not api_key:
             raise ImmichError("auth", "No Immich API key configured")
-        self.session = requests.Session()
+        self.session = _Session()
         self.session.headers.update({"x-api-key": api_key, "Accept": "application/json"})
         self.timeout = timeout
 

@@ -7,6 +7,7 @@ in the lib/handlers/ directory.
 """
 import json
 import os
+import re
 import sys
 import cgi
 import urllib.parse
@@ -93,8 +94,16 @@ def _is_icloud_url(url):
     Whoever fetches it must not follow redirects: they could lead anywhere.
     """
     try:
+        from urllib3.util import parse_url
         parsed = urllib.parse.urlparse(url)
         host = (parsed.hostname or "").lower()
+        # requests finds the host with urllib3, which reads some addresses
+        # differently ("https://other\@x.icloud-content.com"): both have to
+        # see the same one, and nothing the two could disagree about is let in
+        if (re.search(r"[\\\s\x00-\x1f\x7f]", url) or "@" in parsed.netloc
+                or parsed.port not in (None, 443)
+                or (parse_url(url).host or "").lower() != host):
+            return False
         # China accounts are served from icloud-content.com.cn
         return (
             parsed.scheme == "https"
