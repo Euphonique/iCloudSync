@@ -54,6 +54,7 @@ try:
     import config_manager
     import log_utils
     import notifier
+    import photo_outcome
     import sync_engine
     import drive_engine
 except Exception as _e:
@@ -122,6 +123,7 @@ def _due(account_id, interval):
     if not _first_sync_done(account_id):
         return False
     path = _last_run_path(account_id)
+    interval = photo_outcome.retry_after(account_id, interval)
     try:
         return (time.time() - os.path.getmtime(path)) >= interval
     except OSError:

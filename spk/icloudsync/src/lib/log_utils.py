@@ -39,7 +39,7 @@ _SECRET_JSON_RE = re.compile(
 # key=value / key: value pairs (URL queries, headers, repr output).
 _SECRET_KV_RE = re.compile(
     r"(?i)\b(password|passwd|pwd|\w*token|cookie|authorization|x-apple-[\w-]*|"
-    r"session[_-]?id|srp[_-]?[a-z]*|dsid)"
+    r"session[_-]?id|client[_-]?id|srp[_-]?[a-z]*|dsid)"
     r"\s*[:=]\s*['\"]?([^\s,&'\")}]+)",
 )
 # File names may hold line breaks. A line that then starts like an entry of

@@ -19,6 +19,7 @@ import requests
 
 import config_manager
 import fs_mode
+import photo_outcome
 import icloud_client
 import path_guard
 import sync_manifest
@@ -674,7 +675,16 @@ class SyncProgress:
         # Existing files whose date was corrected — tells the Immich scan
         # trigger that a run changed something even without downloads
         self.files_changed = 0
+        # For photo_outcome, not saved
+        self.transient = False  # the error: network or Apple not reachable
+        self.unread = ""  # the first list that could not be read, as a warning
         self._last_save_ts = 0.0
+
+    def list_unread(self, warning):
+        """A list could not be read: its photos are neither saved nor counted
+        as failed, so the run must not pass for a success."""
+        self.warnings = (self.warnings or []) + [warning]
+        self.unread = self.unread or warning
 
     def to_dict(self):
         d = {
@@ -915,7 +925,15 @@ def run_sync(account_id):
             existing.status = existing.status if existing.status == "syncing" else "skipped"
             existing.error = "Sync already running for this account"
             return existing
-        return _run_sync_locked(account_id)
+        try:
+            progress = _run_sync_locked(account_id)
+        except Exception as e:
+            progress = SyncProgress(account_id)
+            progress.status, progress.error = "error", str(e)
+            photo_outcome.record(account_id, progress)
+            raise
+        photo_outcome.record(account_id, progress)
+        return progress
 
 
 def _run_sync_locked(account_id):
@@ -996,7 +1014,8 @@ def _run_sync_locked(account_id):
             # is likely still valid — keep the account active so the next
             # scheduled run retries instead of pausing sync (see #76).
             LOGGER.warning("Apple unreachable for %s — sync skipped, will retry "
-                           "at the next scheduled run", account_id)
+                           "in some minutes", account_id)
+            progress.transient = True
             progress.error = ("Could not reach Apple's iCloud servers. "
                               "The sync will be retried automatically.")
         else:
@@ -1033,6 +1052,7 @@ def _run_sync_locked(account_id):
         if icloud_client._is_transient_error(e):
             LOGGER.warning("Apple unreachable for %s: %s", account_id, e)
             progress.status = "error"
+            progress.transient = True
             progress.error = ("Could not reach Apple's iCloud servers. "
                               "The sync will be retried automatically.")
             progress.save()
@@ -1242,6 +1262,7 @@ def _run_sync_locked(account_id):
             # e.g. "Disk full — sync aborted": reporting "complete" hid the
             # abort behind a green status
             progress.status = "error"
+            progress.transient = progress.error.startswith("Waiting for network")
         else:
             progress.status = "complete"
             if heic_convert_failures:
@@ -1261,7 +1282,10 @@ def _run_sync_locked(account_id):
     except Exception as e:
         LOGGER.exception("Sync failed for account %s", account_id)
         progress.status = "error"
-        progress.error = str(e)
+        progress.transient = icloud_client._is_transient_error(e)
+        progress.error = ("Could not reach Apple's iCloud servers. "
+                          "The sync will be retried automatically."
+                          if progress.transient else str(e))
         progress.finished_at = int(time.time())
         progress.save()
         from pyicloud_ipd.exceptions import PyiCloudSessionExpiredException
@@ -2227,6 +2251,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
         # compared to ~12min of fetch wait, so no point parallelizing it).
         q = Queue(maxsize=8)
         slice_size = (total + NUM_TRACKS - 1) // NUM_TRACKS
+        ends_early = threading.Event()  # Apple did not hand out a part
 
         def _producer(slice_start, slice_end):
             try:
@@ -2248,7 +2273,10 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                                     break
                             else:
                                 time.sleep(2 + _retry * 3)
-                    if photos is None or should_stop(account_id):
+                    if should_stop(account_id):
+                        break
+                    if photos is None:
+                        ends_early.set()
                         break
                     if not photos:
                         break
@@ -2278,6 +2306,8 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                 continue
             off, photos = item
             _process_batch(photos, off)
+        if ends_early.is_set():
+            progress.list_unread("%s: the photo list could not be read completely" % album_name)
     else:
         # Single-track with one-batch-ahead prefetch.  Photostream always
         # lands here (ASCENDING from 0, pages until empty — count-independent).
@@ -2311,8 +2341,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                 # Not the end of the list: Apple did not hand out the rest
                 LOGGER.warning("Album '%s': list ends early at offset=%d, "
                                "the rest follows with the next sync", album_name, offset)
-                progress.warnings = progress.warnings or []
-                progress.warnings.append("%s: the photo list could not be read completely" % album_name)
+                progress.list_unread("%s: the photo list could not be read completely" % album_name)
             if not photos:
                 break
 

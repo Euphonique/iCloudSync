@@ -13,6 +13,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 import config_manager
+import photo_outcome
 import sync_manifest
 from sync_engine import SyncProgress, heal_stale_progress, runner_alive
 
@@ -120,7 +121,8 @@ def _sync_status(params):
                 last_mtime = int(os.path.getmtime(marker))
             except OSError:
                 pass
-            _next_scheduled_run = last_mtime + hours * 3600 if last_mtime else int(_time.time())
+            _next_scheduled_run = (
+                last_mtime + photo_outcome.retry_after(account_id, hours * 3600)) if last_mtime else int(_time.time())
         _sync_interval_hours = hours
     except Exception:
         _next_scheduled_run = 0
