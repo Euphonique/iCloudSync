@@ -164,25 +164,53 @@ def can_convert():
     return _BACKEND is not None or _PILLOW_OK
 
 
-def convert_to_jpg(heic_path, jpg_path=None, quality=85):
-    """Convert HEIC to JPG. Returns output path on success, None on failure."""
+def convert_to_jpg(heic_path, jpg_path=None, quality=85, mtime=None):
+    """Convert HEIC to JPG. Returns output path on success, None on failure.
+
+    The JPG is written under a hidden name and gets its date (mtime,
+    seconds) before it is renamed: Synology Photos may read it the moment
+    it appears, and its shared space never picks up a later change (#4).
+    """
     if not can_convert():
         return None
 
     if jpg_path is None:
         jpg_path = os.path.splitext(heic_path)[0] + ".jpg"
+    folder, name = os.path.split(jpg_path)
+    tmp_path = os.path.join(folder, "." + name + ".icloudsync-tmp.jpg")
+    for p in (tmp_path, jpg_path):
+        if os.path.islink(p):
+            os.remove(p)  # converters would write through a link
 
+    result = None
     if _BACKEND:
-        result = _convert_cli(heic_path, jpg_path, quality)
-        if result:
-            return result
-        if _PILLOW_OK:
+        result = _convert_cli(heic_path, tmp_path, quality)
+        if not result and _PILLOW_OK:
             LOGGER.info("CLI backend failed, falling back to Pillow for %s", heic_path)
-            return _convert_pillow(heic_path, jpg_path, quality)
+            result = _convert_pillow(heic_path, tmp_path, quality)
+    elif _PILLOW_OK:
+        result = _convert_pillow(heic_path, tmp_path, quality)
+    if not result:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
         return None
-    if _PILLOW_OK:
-        return _convert_pillow(heic_path, jpg_path, quality)
-    return None
+    if mtime:
+        try:
+            os.utime(tmp_path, (mtime, mtime))
+        except OSError:
+            pass  # the caller sets the date again
+    try:
+        os.replace(tmp_path, jpg_path)
+    except OSError as e:
+        LOGGER.error("Could not save %s: %s", jpg_path, e)
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        return None
+    return jpg_path
 
 
 def _convert_cli(heic_path, jpg_path, quality):
