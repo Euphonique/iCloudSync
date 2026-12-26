@@ -35,6 +35,8 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
 import config_manager
+import log_utils
+import messages
 import net_guard
 import users
 
@@ -133,8 +135,8 @@ def _dsm_language():
     return "enu"
 
 
-def _load_texts(lang):
-    """[notification] section of app/texts/<lang>/strings as a dict."""
+def _load_texts(lang, wanted="notification"):
+    """One section of app/texts/<lang>/strings as a dict."""
     texts = {}
     path = os.path.join(TEXTS_DIR, lang, "strings")
     try:
@@ -145,7 +147,7 @@ def _load_texts(lang):
                 if line.startswith("[") and line.endswith("]"):
                     section = line[1:-1]
                     continue
-                if section != "notification":
+                if section != wanted:
                     continue
                 m = re.match(r'^(\w+)\s*=\s*"(.*)"$', line)
                 if m:
@@ -161,14 +163,37 @@ def render(title_key, msg_key, args=None):
     # not the raw key.
     texts = _load_texts("enu")
     texts.update(_load_texts(_dsm_language()))
+    return _fill(texts.get(title_key, title_key), args), _fill(texts.get(msg_key, msg_key), args)
+
+
+def _fill(text, args):
     args = [str(a) for a in (args or [])]
+    return re.sub(r"\{(\d+)\}",
+                  lambda m: args[int(m.group(1))] if int(m.group(1)) < len(args) else m.group(0),
+                  text)
 
-    def fill(text):
-        return re.sub(r"\{(\d+)\}",
-                      lambda m: args[int(m.group(1))] if int(m.group(1)) < len(args) else m.group(0),
-                      text)
 
-    return fill(texts.get(title_key, title_key)), fill(texts.get(msg_key, msg_key))
+# "https://host/path?query", and "url: /path?query" of requests
+_URL_PATH_RE = re.compile(r"(https?://[^/\s]+|url: )/[^\s'\")]*")
+
+
+def error_text(error):
+    """The error of a run in the DSM mail language, unknown ones shortened.
+
+    It leaves the NAS, so without the ids and keys in Apple's addresses.
+    """
+    return log_utils.redact(_URL_PATH_RE.sub(r"\1/…", _error_text(error)))
+
+
+def _error_text(error):
+    key, args = messages.classify(error)
+    if key:
+        texts = _load_texts("enu", "errors")
+        texts.update(_load_texts(_dsm_language(), "errors"))
+        if key in texts:
+            return _fill(texts[key], args)
+    lines = _URL_PATH_RE.sub(r"\1/…", error or "").strip().splitlines()
+    return lines[0][:200] if lines else "?"
 
 
 # --- Channels -------------------------------------------------------------
