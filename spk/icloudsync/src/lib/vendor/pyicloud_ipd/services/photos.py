@@ -3,6 +3,7 @@ import base64
 import json
 import logging
 import os
+import re
 import time
 import unicodedata
 
@@ -197,6 +198,10 @@ class PhotoAlbum:
             return self.service._get_shared_album_photos(self, limit=limit, offset=offset, direction=direction)
         return self.service._get_album_photos(self, limit=limit, offset=offset, direction=direction)
 
+    def refresh_urls(self, photos):
+        """New download links: {photo.id: url}, see batch_refresh_photo_urls."""
+        return self.service.batch_refresh_photo_urls(photos, zone_id=self.zone_id)
+
     def __repr__(self):
         return "<PhotoAlbum: %s>" % self.name
 
@@ -250,8 +255,13 @@ class PhotoAsset:
         """(lat, lon) as shown in Photos, or None.
 
         locationEnc is a base64 binary plist with lat/lon/alt — not
-        encrypted despite the name.
+        encrypted despite the name. Classic Shared Albums have a text like
+        "+12.5000+045.2500+519.000/" instead.
         """
+        text = ((self._asset or {}).get("fields", {}).get("locationISO6709Enc") or {}).get("value")
+        if text:
+            m = re.match(r"([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)", _decode_b64_name(text))
+            return self._valid_location(float(m.group(1)), float(m.group(2))) if m else None
         raw = ((self._asset or {}).get("fields", {}).get("locationEnc") or {}).get("value")
         if not raw:
             return None
@@ -261,6 +271,10 @@ class PhotoAsset:
             lat, lon = float(loc["lat"]), float(loc["lon"])
         except Exception:
             return None
+        return self._valid_location(lat, lon)
+
+    @staticmethod
+    def _valid_location(lat, lon):
         if not (-90 <= lat <= 90 and -180 <= lon <= 180) or (lat == 0 and lon == 0):
             return None
         return lat, lon
@@ -348,6 +362,7 @@ class PhotosService:
     """iCloud Photos service via CloudKit API."""
 
     DEFAULT_ZONE_NAME = "PrimarySync"
+    _shared_db_zones = frozenset()  # Shared Albums of other people
 
     @property
     def ZONE_ID(self):
@@ -378,7 +393,7 @@ class PhotosService:
         self._primary_zone = {"zoneName": name}
         return self._primary_zone
 
-    def __init__(self, service_root, session, params):
+    def __init__(self, service_root, session, params, shared_streams_url=None):
         self.session = session
         self.params = dict(params)
         self.params.update({
@@ -386,6 +401,7 @@ class PhotosService:
             "getCurrentSyncToken": "true",
         })
         self._service_root = service_root
+        self._shared_streams_url = shared_streams_url
         self._service_endpoint = (
             "%s/database/1/com.apple.photos.cloud/production/private"
             % service_root
@@ -397,7 +413,6 @@ class PhotosService:
         self._primary_zone = None
         self._albums = None
         self._shared_albums = None
-        self._shared_albums_error = None
         self._shared_library = None
         self._shared_library_zone = None
         self._shared_library_albums = None
@@ -423,10 +438,12 @@ class PhotosService:
     def _lookup_records(self, record_names, zone_id=None):
         """Fetch records by recordName via CloudKit records/lookup."""
         zid = dict(zone_id or self.ZONE_ID)
-        # Someone else's Shared Library is only in the shared database; the
+        # Someone else's Shared Library or album is only in the shared database; the
         # private one answers ZONE_NOT_FOUND for it
-        shared = (zid.get("zoneName", "").startswith("SharedSync-")
-                  and getattr(self, "_shared_library_uses_shared_db", False))
+        zone_name = zid.get("zoneName", "")
+        shared = (zone_name in self._shared_db_zones
+                  or (zone_name.startswith("SharedSync-")
+                      and getattr(self, "_shared_library_uses_shared_db", False)))
         url = "%s/records/lookup" % (
             self._shared_endpoint if shared else self._service_endpoint)
         if "ownerRecordName" not in zid:
@@ -764,7 +781,6 @@ class PhotosService:
         """Invalidate cached albums so the next access re-fetches from iCloud."""
         self._albums = None
         self._shared_albums = None
-        self._shared_albums_error = None
         self._shared_library_albums = None
 
     @property
@@ -1198,7 +1214,7 @@ class PhotosService:
         return data
 
     def _shared_zones(self):
-        """List all shared zones (each represents one shared album)."""
+        """List all zones other people share with this account."""
         url = "%s/zones/list" % self._shared_endpoint
         params = {k: v for k, v in self.params.items()
                   if k != "getCurrentSyncToken"}
@@ -1212,93 +1228,55 @@ class PhotosService:
             data = response.json()
         except ValueError:
             LOGGER.error("Shared zones: non-JSON response (HTTP %d)", response.status_code)
-            return {"zones": []}
+            return {}
         if not data.get("zones") and data.get("error"):
             LOGGER.error("Shared zones API error: %s", data.get("error"))
         return data
 
     @property
     def shared_albums(self):
-        """Returns dict of album name -> PhotoAlbum for shared albums."""
+        """Shared Albums, own and joined ones, by an id that outlives renaming.
+
+        There are two kinds: the classic ones (see shared_streams) and those
+        that are a CloudKit zone "SharedCollection-<id>" with the original
+        files. Own zones are in the private database, joined ones in the
+        shared database. Raises if a list cannot be read, because an album
+        missing here must not look like one that is gone.
+        """
         if self._shared_albums is not None:
             return self._shared_albums
-
-        self._shared_albums = {}
-        self._shared_albums_error = None
-        try:
-            data = self._shared_zones()
-            zones = data.get("zones", [])
-            LOGGER.info("Shared zones response: %d zone(s) (endpoint=%s)",
-                        len(zones), self._shared_endpoint)
-            if not zones:
-                if data.get("error") or data.get("reason") or data.get("errorMessage"):
-                    err_detail = (data.get("error") or data.get("reason")
-                                  or data.get("errorMessage"))
-                    LOGGER.warning("Shared zones returned 0 zones with error: %s",
-                                   err_detail)
-                    self._shared_albums_error = str(err_detail)
-                else:
-                    LOGGER.info(
-                        "No shared zones returned by iCloud.  This means the "
-                        "account has no Shared Albums (the legacy feature), or "
-                        "Apple's API did not return them.  Note: 'Shared Library' "
-                        "(iOS 16+) is a separate feature and listed separately."
-                    )
-                LOGGER.debug("Shared zones raw response keys: %s",
-                             list(data.keys()) if isinstance(data, dict) else type(data))
-            for zone in zones:
+        albums, joined = {}, set()
+        if self._shared_streams_url:
+            from pyicloud_ipd.services.shared_streams import stream_albums
+            for album in stream_albums(self, self._shared_streams_url):
+                albums[album.record_name] = album
+        for shared_db, data in ((False, self._private_zones()), (True, self._shared_zones())):
+            if "zones" not in data:
+                raise PyiCloudAPIResponseException("Shared albums not readable: %s" % (
+                    data.get("reason") or data.get("error") or "no zones in the answer"))
+            for zone in data["zones"]:
                 zone_id = zone.get("zoneID", {})
                 zone_name = zone_id.get("zoneName", "")
-                owner = zone_id.get("ownerRecordName", "")
-                LOGGER.debug("Shared zone: name=%s owner=%s", zone_name, owner[:20] if owner else "?")
-                if (not zone_name or zone_name.startswith("PrimarySync")
-                        or zone_name.startswith("SharedSync-")):
+                if zone.get("deleted") or not zone_name.startswith("SharedCollection-"):
                     continue
+                if shared_db:
+                    joined.add(zone_name)
+                    self._shared_db_zones = joined
+                albums[zone_name] = PhotoAlbum(
+                    self, self._shared_zone_title(zone_id), zone_id=zone_id,
+                    album_type="shared" if shared_db else "all")
+        LOGGER.info("Found %d shared album(s)", len(albums))
+        self._shared_albums = albums
+        return albums
 
-                # Fetch album metadata from the shared zone
-                try:
-                    album_data = self._shared_query({
-                        "query": {"recordType": "CPLAlbumByPositionLive"},
-                        "zoneID": zone_id,
-                    })
-                    album_name = None
-                    album_records = album_data.get("records", [])
-                    LOGGER.debug("Zone %s: %d album record(s)", zone_name, len(album_records))
-                    for record in album_records:
-                        rn = record.get("recordName", "")
-                        if rn in _ROOT_FOLDER_NAMES:
-                            continue
-                        fields = record.get("fields", {})
-                        raw_name = fields.get("albumNameEnc", {}).get("value", "")
-                        album_name = _decode_b64_name(raw_name)
-                        if not album_name:
-                            album_name = fields.get("albumName", {}).get("value", "")
-                        if album_name:
-                            break
-
-                    if not album_name:
-                        album_name = zone_name
-                        LOGGER.warning("No album name found in zone %s, using zone name as fallback", zone_name)
-
-                    self._shared_albums[album_name] = PhotoAlbum(
-                        self, album_name, album_type="shared",
-                        zone_id=zone_id,
-                    )
-                    LOGGER.info("Found shared album: '%s' (zone=%s, owner=%s)",
-                                album_name, zone_name, owner[:20] if owner else "?")
-                except Exception:
-                    LOGGER.warning("Failed to read shared zone %s, adding with zone name",
-                                   zone_name, exc_info=True)
-                    self._shared_albums[zone_name] = PhotoAlbum(
-                        self, zone_name, album_type="shared",
-                        zone_id=zone_id,
-                    )
-
-        except Exception as exc:
-            LOGGER.error("Failed to fetch shared albums: %s", exc, exc_info=True)
-            self._shared_albums_error = str(exc)
-
-        return self._shared_albums
+    def _shared_zone_title(self, zone_id):
+        """The name of a Shared Album is in the record that shares its zone."""
+        for record in self._lookup_records(["cloudkit.zoneshare"], zone_id=zone_id).get("records", []):
+            title = record.get("fields", {}).get("cloudkit.title", {}).get("value")
+            if title:
+                return unicodedata.normalize("NFC", title)
+        LOGGER.warning("Shared album without a name: %s", zone_id.get("zoneName"))
+        return zone_id.get("zoneName", "")
 
     def _shared_album_index_count(self, album):
         """Photo count from Apple's index, None if there is none for the zone."""
@@ -1324,15 +1302,14 @@ class PhotosService:
     def _get_shared_album_count(self, album):
         """Get photo count for a shared album.
 
-        A Shared Library has an index with the count. Without one, the list
+        The index normally has the count. Without one, the list
         is read and its CPLMaster records are counted, about 4 s per 100 photos.
         """
         try:
-            if album._is_shared_library:
-                total = self._shared_album_index_count(album)
-                if total:
-                    LOGGER.info("Shared album '%s' count: %d", album.name, total)
-                    return total
+            total = self._shared_album_index_count(album)
+            if total:
+                LOGGER.info("Shared album '%s' count: %d", album.name, total)
+                return total
             LOGGER.debug("Counting shared album '%s' zone=%s", album.name,
                          (album.zone_id or {}).get("zoneName", "?"))
             total = 0
