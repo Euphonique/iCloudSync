@@ -256,6 +256,7 @@ class ICloudClient:
                 logger.info("Session for %s requires re-authentication (2FA/2SA)",
                             self.apple_id)
                 return False
+            self._note_trust()
             self._save_web_cache()
             return True
         except Exception as e:
@@ -264,6 +265,22 @@ class ICloudClient:
                            " (Apple unreachable, will retry)" if self.transient_error else "",
                            exc_info=True)
             return False
+
+    def _note_trust(self):
+        """Note when Apple's trust ends, for the scheduler's warning.
+        Never raises: the session at hand works.
+
+        It is not renewed: with a session one day old, Apple answered
+        2sv/trust with 403.
+        """
+        try:
+            import config_manager
+            expires = self.api.trust_expires
+            account = config_manager.get_account(self.account_id)
+            if account and account.get("trust_expires") != expires:
+                config_manager.update_account(self.account_id, {"trust_expires": expires})
+        except Exception:
+            logger.warning("Trust of the session not checked", exc_info=True)
 
     # --- quick session for UI requests ---
     # restore_session() validates the session with Apple first (~0.9 s on

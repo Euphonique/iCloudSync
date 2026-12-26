@@ -554,6 +554,14 @@ class PyiCloudService:
             LOGGER.error("Session trust failed.")
             return False
 
+    @property
+    def trust_expires(self):
+        """When Apple's trust in this device ends (Unix time), None if unknown."""
+        for cookie in self.session.cookies:
+            if cookie.name == "X-APPLE-WEBAUTH-HSA-TRUST" and cookie.expires:
+                return int(cookie.expires)
+        return None
+
     def get_oauth_session(self):
         return AuthenticatedSession(
             client_id=self.client_id,
