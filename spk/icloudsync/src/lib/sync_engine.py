@@ -2016,8 +2016,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
             LOGGER.info("Proactive refresh: %d/%d URLs expired or expiring soon",
                         len(expiring_tasks), len(tasks))
             refresh_photos = [t[0] for t in expiring_tasks]
-            zone_id = (photos_svc._detect_shared_library_zone()
-                       if folder_key == "shared_library" else None)
+            zone_id = album.zone_id  # None: main library
             fresh_urls = {}
             try:
                 fresh_urls = photos_svc.batch_refresh_photo_urls(
@@ -2134,8 +2133,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                 url_refresh_used += 1
                 if url_refresh_used <= _URL_REFRESH_MAX:
                     refresh_photos = [t[0] for t in expired_tasks]
-                    zone_id = (photos_svc._detect_shared_library_zone()
-                               if folder_key == "shared_library" else None)
+                    zone_id = album.zone_id  # None: main library
                     fresh_urls = {}
                     try:
                         fresh_urls = photos_svc.batch_refresh_photo_urls(
@@ -2220,7 +2218,9 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
     # instead of thousands).  ASCENDING + page-until-empty is count-
     # independent and guaranteed to enumerate the full library.
     # Multi-track is only used for album types with reliable counts.
-    if folder_key not in ("photostream",) and total > MULTI_TRACK_THRESHOLD:
+    # Lists of the shared database can only be read from start to end.
+    if (folder_key not in ("photostream",) and not album.sequential
+            and total > MULTI_TRACK_THRESHOLD):
         # Multi-track: N producers fetch disjoint DESCENDING ranges in
         # parallel to hide Apple's ~13s/batch latency. Local processing
         # stays single-threaded on the main consumer (it's only ~3s total
@@ -2307,6 +2307,12 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
             _t_wait = time.time()
             photos = next_future.result()
             perf["fetch_wait"] += time.time() - _t_wait
+            if photos is None and not should_stop(account_id):
+                # Not the end of the list: Apple did not hand out the rest
+                LOGGER.warning("Album '%s': list ends early at offset=%d, "
+                               "the rest follows with the next sync", album_name, offset)
+                progress.warnings = progress.warnings or []
+                progress.warnings.append("%s: the photo list could not be read completely" % album_name)
             if not photos:
                 break
 

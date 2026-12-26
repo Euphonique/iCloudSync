@@ -167,11 +167,20 @@ class PhotoAlbum:
         return self._is_shared_library and getattr(self.service, '_shared_library_uses_shared_db', False)
 
     @property
+    def sequential(self):
+        """True if the photos can only be read page by page from the start.
+
+        The shared database knows no ranks: photos() has to be called with
+        ASCENDING and rising offsets, everything else reads the whole list.
+        """
+        return self.album_type == "shared" or self._uses_shared_db
+
+    @property
     def photo_count(self):
         if self._photo_count is None:
             if self.album_type == "folder":
                 self._photo_count = 0
-            elif self.album_type == "shared" or self._uses_shared_db:
+            elif self.sequential:
                 self._photo_count = self.service._get_shared_album_count(self)
             else:
                 self._photo_count = self.service._get_album_count(self.obj_type, zone_id=self.zone_id)
@@ -184,7 +193,7 @@ class PhotoAlbum:
             # send "recordType": null and Apple rejects it with
             # BadRequestException: missing required field 'recordType'.
             return []
-        if self.album_type == "shared" or self._uses_shared_db:
+        if self.sequential:
             return self.service._get_shared_album_photos(self, limit=limit, offset=offset, direction=direction)
         return self.service._get_album_photos(self, limit=limit, offset=offset, direction=direction)
 
@@ -413,8 +422,13 @@ class PhotosService:
 
     def _lookup_records(self, record_names, zone_id=None):
         """Fetch records by recordName via CloudKit records/lookup."""
-        url = "%s/records/lookup" % self._service_endpoint
         zid = dict(zone_id or self.ZONE_ID)
+        # Someone else's Shared Library is only in the shared database; the
+        # private one answers ZONE_NOT_FOUND for it
+        shared = (zid.get("zoneName", "").startswith("SharedSync-")
+                  and getattr(self, "_shared_library_uses_shared_db", False))
+        url = "%s/records/lookup" % (
+            self._shared_endpoint if shared else self._service_endpoint)
         if "ownerRecordName" not in zid:
             zid["ownerRecordName"] = "_defaultOwner"
         payload = {
@@ -1136,7 +1150,7 @@ class PhotosService:
 
     # ── Shared Albums ──────────────────────────────────────────────
 
-    def _shared_query(self, payload):
+    def _shared_query(self, payload, path="records/query"):
         """Execute a CloudKit query against the shared database.
 
         Uses the raw requests session to avoid the pyicloud session's
@@ -1144,15 +1158,28 @@ class PhotosService:
         responses (e.g. BAD_REQUEST on shared zones).  This lets
         callers inspect the response instead of having to catch.
         """
-        url = "%s/records/query" % self._shared_endpoint
+        url = "%s/%s" % (self._shared_endpoint, path)
         params = {k: v for k, v in self.params.items()
                   if k != "getCurrentSyncToken"}
-        response = _RawSession.request(
-            self.session, "POST", url,
-            params=params,
-            data=json.dumps(payload),
-            headers={"Content-Type": "text/plain"},
-        )
+        def ask():
+            return _RawSession.request(
+                self.session, "POST", url,
+                params=params,
+                data=json.dumps(payload),
+                headers={"Content-Type": "text/plain"},
+            )
+
+        response = ask()
+        if response.status_code == 401:
+            # The web cookies are short-lived, a sync can take hours. The
+            # session renews them by itself, which is bypassed here
+            LOGGER.info("Shared query: web session expired, renewing it")
+            try:
+                self.session.service.refresh_web_session()
+            except Exception:
+                LOGGER.warning("Web session refresh failed", exc_info=True)
+            else:
+                response = ask()
         try:
             data = response.json()
         except ValueError:
@@ -1273,35 +1300,47 @@ class PhotosService:
 
         return self._shared_albums
 
-    def _get_shared_album_count(self, album):
-        """Get photo count for a shared album by querying its zone.
+    def _shared_album_index_count(self, album):
+        """Photo count from Apple's index, None if there is none for the zone."""
+        data = self._shared_query({
+            "batch": [{
+                "resultsLimit": 1,
+                "query": {
+                    "filterBy": {
+                        "fieldName": "indexCountID",
+                        "fieldValue": {"type": "STRING_LIST",
+                                       "value": ["CPLAssetByAssetDate"]},
+                        "comparator": "IN",
+                    },
+                    "recordType": "HyperionIndexCountLookup",
+                },
+                "zoneWide": True,
+                "zoneID": album.zone_id,
+            }],
+        }, "internal/records/query/batch")
+        records = (data.get("batch") or [{}])[0].get("records") or [{}]
+        return records[0].get("fields", {}).get("itemCount", {}).get("value")
 
-        Shared zones don't support CPLAssetByAssetDate — use
-        CPLAssetAndMasterByAssetDate and count only CPLMaster records.
+    def _get_shared_album_count(self, album):
+        """Get photo count for a shared album.
+
+        A Shared Library has an index with the count. Without one, the list
+        is read and its CPLMaster records are counted, about 4 s per 100 photos.
         """
         try:
-            total = 0
-            continuation = None
+            if album._is_shared_library:
+                total = self._shared_album_index_count(album)
+                if total:
+                    LOGGER.info("Shared album '%s' count: %d", album.name, total)
+                    return total
             LOGGER.debug("Counting shared album '%s' zone=%s", album.name,
                          (album.zone_id or {}).get("zoneName", "?"))
-            for page in range(100):
-                payload = {
-                    "query": {
-                        "recordType": "CPLAssetAndMasterByAssetDate",
-                    },
-                    "resultsLimit": 200,
-                    "zoneID": album.zone_id,
-                }
-                if continuation:
-                    payload["continuationMarker"] = continuation
-                data = self._shared_query(payload)
-                records = data.get("records", [])
-                if page == 0 and not records:
-                    LOGGER.warning("Shared album '%s': first page returned 0 records "
-                                   "(keys=%s)", album.name, list(data.keys()))
+            total = 0
+            marker = None
+            while True:
+                records, marker = self._shared_album_page(album, marker)
                 total += sum(1 for r in records if r.get("recordType") == "CPLMaster")
-                continuation = data.get("continuationMarker")
-                if not continuation or not records:
+                if not marker:
                     break
             LOGGER.info("Shared album '%s' count: %d", album.name, total)
             return total
@@ -1309,48 +1348,81 @@ class PhotosService:
             LOGGER.exception("Failed to count shared album %s", album.name)
             return 0
 
-    def _get_shared_album_photos(self, album, limit=200, offset=0, direction="ASCENDING"):
-        """Fetch photos from a shared album zone."""
-        all_masters = {}
-        all_assets = {}
-        continuation = None
+    _SHARED_EMPTY_PAGES = 5
 
-        for _ in range(50):
+    def _shared_album_page(self, album, marker):
+        """One page of a shared zone: (records, marker of the next page or None).
+
+        Raises if Apple did not answer properly. An error must not look like
+        the end of the list, the rest of the photos would be missing silently.
+        """
+        for _ in range(self._SHARED_EMPTY_PAGES):
             payload = {
-                "query": {
-                    "recordType": "CPLAssetAndMasterByAssetDate",
-                },
+                "query": {"recordType": "CPLAssetAndMasterByAssetDate"},
                 "resultsLimit": 200,
                 "zoneID": album.zone_id,
             }
-            if continuation:
-                payload["continuationMarker"] = continuation
-
+            if marker:
+                payload["continuationMarker"] = marker
             data = self._shared_query(payload)
-            records = data.get("records", [])
+            if "records" not in data or data.get("error") or data.get("serverErrorCode"):
+                raise PyiCloudAPIResponseException(
+                    "Shared album page not readable: %s" % (
+                        data.get("reason") or data.get("error") or data.get("serverErrorCode")
+                        or "no records in the answer"))
+            following = data.get("continuationMarker")
+            if following == marker:
+                following = None  # would go round in circles
+            if data["records"] or not following:
+                return data["records"], following
+            marker = following
+        return [], None
 
+    def _get_shared_album_photos(self, album, limit=200, offset=0, direction="ASCENDING"):
+        """Fetch photos from a shared album zone.
+
+        A call that goes on where the last one ended reads only new pages.
+        That keeps the download links fresh and the list complete, however
+        long it is. If a call fails, it can be repeated.
+        """
+        if direction == "DESCENDING":
+            photos = self._get_shared_album_photos(album, limit=float("inf"))
+            photos.reverse()
+            return photos[offset:offset + limit]
+
+        cursor = getattr(album, "_shared_cursor", None)
+        if not cursor or cursor["offset"] != offset:
+            cursor = {"offset": 0, "ready": [], "masters": {}, "assets": {},
+                      "marker": None, "end": False}
+        skip = offset - cursor["offset"]
+
+        while len(cursor["ready"]) < skip + limit and not cursor["end"]:
+            records, marker = self._shared_album_page(album, cursor["marker"])
+            # A photo is two records, which can be on different pages
+            masters, assets = cursor["masters"], cursor["assets"]
             for record in records:
                 rt = record.get("recordType", "")
-                rn = record.get("recordName", "")
                 if rt == "CPLMaster":
-                    all_masters[rn] = record
+                    masters[record.get("recordName", "")] = record
                 elif rt == "CPLAsset":
                     ref = record.get("fields", {}).get(
                         "masterRef", {}
                     ).get("value", {}).get("recordName")
                     if ref:
-                        all_assets[ref] = record
+                        assets[ref] = record
+            for master_id in [m for m in masters if m in assets]:
+                cursor["ready"].append(
+                    PhotoAsset(masters.pop(master_id), assets.pop(master_id)))
+            cursor["marker"] = marker
+            if not marker:
+                cursor["ready"].extend(PhotoAsset(m, None) for m in masters.values())
+                masters.clear()
+                cursor["end"] = True
+            album._shared_cursor = cursor
 
-            continuation = data.get("continuationMarker")
-            if not continuation or not records:
-                break
-
-        result = []
-        for master_id, master in all_masters.items():
-            asset = all_assets.get(master_id)
-            result.append(PhotoAsset(master, asset))
-
-        if direction == "DESCENDING":
-            result.reverse()
-
-        return result[offset:offset + limit]
+        end = len(cursor["ready"]) if limit == float("inf") else skip + limit
+        result = cursor["ready"][skip:end]
+        cursor["ready"] = cursor["ready"][end:]
+        cursor["offset"] = offset + len(result)
+        album._shared_cursor = cursor
+        return result

@@ -36,6 +36,7 @@ _CATALOG = [
     ("move_delete_failed", r"Cannot delete from the old folder: (.+)"),
     # warnings of a run
     ("immich_upload_impossible", r"Immich upload not possible: (.+)"),
+    ("photo_list_incomplete", r"(.+): the photo list could not be read completely"),
     ("name_taken_foreign", r"(\d+) photo\(s\) of (.+) not saved: a file iCloud Sync did not create has the same name"),
     ("heic_failed", r"(\d+) HEIC->JPG conversion\(s\) failed"),
     ("immich_stopped", r"Immich upload stopped: (.+)"),
