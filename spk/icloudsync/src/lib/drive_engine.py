@@ -1283,6 +1283,7 @@ class _DriveSync:
         suspects = []
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="drive-%s" % self.account_id) as pool:
             futures = {pool.submit(work, d): d for d in todo}
+            cancelled = False
             for fut in as_completed(futures):
                 item, parent, name, rel, _row = futures[fut]
                 try:
@@ -1317,7 +1318,11 @@ class _DriveSync:
                         self._failed(parent)
                 p.current = rel
                 p.save_throttled()
-                if self.stopped():
+                if not cancelled and self.stopped():
+                    # Once: the loop goes on through every cancelled future,
+                    # and cancelling all of them each time took hours with
+                    # 300,000 queued files (#15)
+                    cancelled = True
                     for other in futures:
                         other.cancel()
         self._clean_tmp()
