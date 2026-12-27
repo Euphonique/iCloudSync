@@ -26,6 +26,7 @@ cp "$SRC_DIR"/bin/scheduler.py "$STAGE/bin/"
 cp "$SRC_DIR"/bin/sync_runner.py "$STAGE/bin/"
 cp "$SRC_DIR"/bin/move_runner.py "$STAGE/bin/"
 cp "$SRC_DIR"/bin/drive_runner.py "$STAGE/bin/"
+cp "$SRC_DIR"/bin/check_runner.py "$STAGE/bin/"
 chmod 755 "$STAGE"/bin/*.py
 cp -R "$SRC_DIR/bin/heif" "$STAGE/bin/"
 chmod +x "$STAGE"/bin/heif/*/heif-convert 2>/dev/null || true
