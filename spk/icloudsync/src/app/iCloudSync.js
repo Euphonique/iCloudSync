@@ -2176,9 +2176,9 @@ Ext.define("SYNO.SDS.iCloudSync.AlbumGrid", {
 
         for (var li = 0; li < libs.length; li++) {
             var lib = libs[li];
-            var libName = lib.id === "shared"
-                ? SYNO.SDS.iCloudSync._T("album:library_shared")
-                : SYNO.SDS.iCloudSync._T("album:library_personal");
+            var libName = SYNO.SDS.iCloudSync._T({
+                shared: "album:library_shared", shared_albums: "album:library_shared_albums"
+            }[lib.id] || "album:library_personal");
             rows.push({ name: libName, type: "library_header", photo_count: -1, parent_folder: "", library: lib.id, sync_enabled: false });
             if (!this._collapsedLibraries[lib.id]) {
                 var albums = lib.albums || [];
@@ -2351,6 +2351,9 @@ Ext.define("SYNO.SDS.iCloudSync.AlbumGrid", {
             if (albumName === "All Photos" && !(albumName in slSel)) return true;
             return !!slSel[albumName];
         }
+        if (libraryId === "shared_albums") {
+            return !!(cfg.shared_albums && cfg.shared_albums.selected || {})[albumName];
+        }
         return !!((cfg.albums && cfg.albums.selected || {})[albumName]);
     },
 
@@ -2360,6 +2363,10 @@ Ext.define("SYNO.SDS.iCloudSync.AlbumGrid", {
             if (!cfg.shared_library) cfg.shared_library = {};
             if (!cfg.shared_library.selected) cfg.shared_library.selected = {};
             cfg.shared_library.selected[albumName] = enabled;
+        } else if (libraryId === "shared_albums") {
+            if (!cfg.shared_albums) cfg.shared_albums = {};
+            if (!cfg.shared_albums.selected) cfg.shared_albums.selected = {};
+            cfg.shared_albums.selected[albumName] = enabled;
         } else {
             if (!cfg.albums) cfg.albums = {};
             if (!cfg.albums.selected) cfg.albums.selected = {};
@@ -2385,7 +2392,7 @@ Ext.define("SYNO.SDS.iCloudSync.AlbumGrid", {
             enabled: enabled ? "true" : "false"
         };
         if (albumType === "shared") reqParams.album_type = "shared";
-        if (libraryId === "shared") reqParams.library = "shared";
+        if (libraryId && libraryId !== "personal") reqParams.library = libraryId;
         this.appWin.apiRequest("config", reqParams, function (success, data, errMsg) {
             if (!success) {
                 self._setAlbumSyncEnabled(albumName, libraryId, !enabled);
@@ -4003,6 +4010,7 @@ Ext.define("SYNO.SDS.iCloudSync.ImmichSettings", {
         };
         this.scanHelp = help("immich:help_scan");
         this.uploadHelp = help("immich:help_upload");
+        this.sharedHelp = help("immich:help_shared_albums");
         this.failedBox = new Ext.Container({
             hidden: true, layout: "hbox", style: "margin: 4px 0 0 145px;",
             items: [
@@ -4056,6 +4064,9 @@ Ext.define("SYNO.SDS.iCloudSync.ImmichSettings", {
                       boxLabel: T("immich:checkbox_favorites"), hidden: true, checked: true },
                     { xtype: "syno_checkbox", fieldLabel: " ", labelSeparator: "", name: "immich_sync_location",
                       boxLabel: T("immich:checkbox_location"), hidden: true, checked: true },
+                    { xtype: "syno_checkbox", fieldLabel: " ", labelSeparator: "", name: "immich_shared_albums",
+                      boxLabel: T("immich:checkbox_shared_albums"), hidden: true },
+                    this.sharedHelp,
                     { xtype: "syno_checkbox", fieldLabel: " ", labelSeparator: "", name: "immich_keep_local",
                       boxLabel: T("immich:checkbox_keep_local"), hidden: true, checked: true,
                       listeners: { check: function (cb, checked) { if (!checked) self._confirmNoLocalCopy(cb); } } },
@@ -4113,6 +4124,7 @@ Ext.define("SYNO.SDS.iCloudSync.ImmichSettings", {
         f("immich_sync_albums").setValue(data.sync_albums !== false);
         f("immich_sync_favorites").setValue(data.sync_favorites !== false);
         f("immich_sync_location").setValue(data.sync_location !== false);
+        f("immich_shared_albums").setValue(!!data.upload_shared_albums);
         this._applying = true;
         f("immich_keep_local").setValue(data.keep_local_copy !== false);
         this._applying = false;
@@ -4127,8 +4139,9 @@ Ext.define("SYNO.SDS.iCloudSync.ImmichSettings", {
         this._field("immich_library").setVisible(mode === "scan");
         this.scanHelp.setVisible(mode === "scan");
         this.uploadHelp.setVisible(mode === "upload");
+        this.sharedHelp.setVisible(mode === "upload");
         var self = this;
-        ["immich_sync_albums", "immich_sync_favorites", "immich_sync_location", "immich_keep_local"].forEach(function (n) {
+        ["immich_sync_albums", "immich_sync_favorites", "immich_sync_location", "immich_shared_albums", "immich_keep_local"].forEach(function (n) {
             self._field(n).setVisible(mode === "upload");
         });
         this.failedBox.setVisible(mode === "upload");
@@ -4179,6 +4192,7 @@ Ext.define("SYNO.SDS.iCloudSync.ImmichSettings", {
             sync_albums: f("immich_sync_albums").getValue(),
             sync_favorites: f("immich_sync_favorites").getValue(),
             sync_location: f("immich_sync_location").getValue(),
+            upload_shared_albums: f("immich_shared_albums").getValue(),
             keep_local_copy: f("immich_keep_local").getValue()
         };
     },

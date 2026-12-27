@@ -119,8 +119,12 @@ def _cached_albums(params):
 
     personal_list = []
     shared_library_list = []
+    shared_albums_list = []
 
     for name, count in counts.items():
+        if name.startswith("sa:"):
+            shared_albums_list.append(_shared_album_entry(name[3:], cached_names.get(name), count))
+            continue
         is_sl = name.startswith("sl:")
         key = name[3:] if is_sl else name
         display_name = cached_names.get(name, key)
@@ -154,11 +158,14 @@ def _cached_albums(params):
 
     personal_list.sort(key=_album_sort_key)
     shared_library_list.sort(key=_album_sort_key)
+    shared_albums_list.sort(key=_album_sort_key)
 
     cache_age = int(time.time()) - cache.get("updated", 0)
     libraries = [{"id": "personal", "name": "My Library", "albums": personal_list}]
     if cache.get("has_shared_library") and shared_library_list:
         libraries.append({"id": "shared", "name": "Shared Library", "albums": shared_library_list})
+    if shared_albums_list:
+        libraries.append(_shared_albums_library(shared_albums_list))
 
     return {"success": True, "data": {
         "libraries": libraries,
@@ -167,6 +174,31 @@ def _cached_albums(params):
         "cache_age": cache_age,
         "has_shared_library": cache.get("has_shared_library", False),
     }}
+
+
+def _shared_album_entry(key, name, count):
+    return {"key": key, "name": name or key, "type": "shared", "photo_count": count,
+            "parent_folder": None, "library": "shared_albums"}
+
+
+def _shared_albums_library(albums):
+    return {"id": "shared_albums", "name": "Shared Albums", "albums": albums}
+
+
+def _list_shared_albums(account_id, photos_svc, cache):
+    """Shared Albums for the tree. If Apple's list cannot be read, the last
+    known ones stay. So does a ticked one that is gone, to be unticked."""
+    counts, names = cache.get("counts", {}), cache.get("names", {})
+    known = {k[3:]: names.get(k) for k in counts if k.startswith("sa:")}
+    selected = config_manager.get_sync_config(account_id)["shared_albums"].get("selected", {})
+    try:
+        found = {key: album.name for key, album in photos_svc.shared_albums.items()}
+        found.update({k: known.get(k) for k, on in selected.items() if on and k not in found})
+    except Exception as exc:
+        logger.error("Failed to list shared albums: %s", exc, exc_info=True)
+        found = known
+    return sorted((_shared_album_entry(k, name, counts.get("sa:" + k, -1)) for k, name in found.items()),
+                  key=_album_sort_key)
 
 
 def _get_authenticated_client(params):
@@ -264,6 +296,10 @@ def _list_albums(params):
             logger.error("Failed to list shared library albums: %s", exc, exc_info=True)
             sl_failed = True
 
+        shared_albums_list = _list_shared_albums(account_id, photos_svc, cache)
+        for a in shared_albums_list:
+            cached_names["sa:" + a["key"]] = a["name"]
+
         # Persist parent relationships, types, and shared library status in cache
         cache["has_shared_library"] = has_shared_library
         if sl_failed:
@@ -289,6 +325,10 @@ def _list_albums(params):
             live_keys.add("sl:" + a["key"])
             album_types["sl:" + a["key"]] = a["type"]
             counts.setdefault("sl:" + a["key"], 0 if a["type"] == "folder" else -1)
+        for a in shared_albums_list:
+            live_keys.add("sa:" + a["key"])
+            album_types["sa:" + a["key"]] = a["type"]
+            counts.setdefault("sa:" + a["key"], -1)
         # Drop rows of albums that no longer exist — including the old
         # name-keyed rows of nested albums, which would otherwise show up
         # twice in the cached tree. Shared library rows hidden for having
@@ -319,6 +359,8 @@ def _list_albums(params):
                 "name": "Shared Library",
                 "albums": shared_library_list,
             })
+        if shared_albums_list:
+            result["libraries"].append(_shared_albums_library(shared_albums_list))
         return {"success": True, "data": result}
 
     except Exception as e:
@@ -329,6 +371,8 @@ def _find_album(photos_svc, album_name, library="personal"):
     """Find an album by name and library."""
     if library == "shared":
         return photos_svc.shared_library_albums.get(album_name)
+    if library == "shared_albums":
+        return photos_svc.shared_albums.get(album_name)
     album = photos_svc.albums.get(album_name)
     if album:
         return album
@@ -363,7 +407,7 @@ def _album_count(params):
 
         # Update cache
         cache = _load_cache(account_id)
-        cache_key = ("sl:" + album_name) if library == "shared" else album_name
+        cache_key = {"shared": "sl:", "shared_albums": "sa:"}.get(library, "") + album_name
         cache.setdefault("counts", {})[cache_key] = count
         cache.setdefault("types", {})[cache_key] = album.album_type
         _save_cache(account_id, cache)
