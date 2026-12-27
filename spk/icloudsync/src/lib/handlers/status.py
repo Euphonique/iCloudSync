@@ -31,6 +31,8 @@ def _photos_state(account_id):
     p = SyncProgress.load(account_id)
     heal_stale_progress(p)
     if p.status in ("syncing", "starting"):
+        if p.immich:
+            return {"state": "syncing", "pct": _pct(p.immich["bytes_done"], p.immich["bytes_total"])}
         done = p.synced_photos + p.skipped_photos + p.failed_photos
         return {"state": "syncing", "pct": _pct(done, p.total_photos)}
     if p.status == "error":

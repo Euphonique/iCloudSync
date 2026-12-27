@@ -297,7 +297,7 @@ def immich_pending(account_id, album):
     conn = _connect(account_id)
     try:
         rows = conn.execute(
-            "SELECT s.record_id, s.filename, s.local_path, s.created, s.checksum "
+            "SELECT s.record_id, s.filename, s.local_path, s.created, s.checksum, s.size "
             "FROM synced_photos s LEFT JOIN immich_assets i ON i.record_id = s.record_id "
             "WHERE s.album = ? AND (i.record_id IS NULL OR "
             "(i.status = 'error' AND i.attempts < ?) OR "
