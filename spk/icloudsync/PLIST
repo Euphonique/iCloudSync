@@ -3,6 +3,7 @@ rsc:bin/scheduler.py
 rsc:bin/sync_runner.py
 rsc:bin/move_runner.py
 rsc:bin/drive_runner.py
+rsc:bin/check_runner.py
 rsc:lib/config_manager.py
 rsc:lib/sync_engine.py
 rsc:lib/icloud_client.py

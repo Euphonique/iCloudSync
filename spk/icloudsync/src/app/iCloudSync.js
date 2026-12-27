@@ -1166,6 +1166,7 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
             '<tr><td>' + SYNO.SDS.iCloudSync._T("overview:label_storage") + '</td><td id="ics-ov-size">' + (cs.sizeText || '\u2014') + '</td></tr>' +
             '<tr><td>' + SYNO.SDS.iCloudSync._T("overview:label_last_sync") + '</td><td id="ics-ov-lastsync">' + (cs.lastSyncText || '\u2014') + '</td></tr>' +
             '<tr><td>' + SYNO.SDS.iCloudSync._T("overview:label_check") + '</td><td id="ics-ov-check">' + (cs.checkText || '\u2014') + '</td></tr>' +
+            '<tr><td>' + SYNO.SDS.iCloudSync._T("overview:label_file_check") + '</td><td id="ics-ov-filecheck">\u2014</td></tr>' +
             '<tr id="ics-ov-warnings-row" style="display:none;"><td>' + SYNO.SDS.iCloudSync._T("overview:label_warnings") + '</td><td id="ics-ov-warnings" style="color:#b8860b;"></td></tr>' +
             '</table>' +
             '</div>' +
@@ -1241,8 +1242,51 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                 // Also check if a move is active.
                 self._pollMoveStatus(accountData.id, true);
                 self._updateStatsFromData(data);
+                self._loadFileCheck(accountData.id);
             });
         }
+    },
+
+    // Check of the synced files on request (missing, empty, wrong size)
+    _loadFileCheck: function (accountId, action) {
+        var self = this;
+        this.appWin.apiRequest("check", { action: action || "status", account_id: accountId }, function (success, data, errMsg) {
+            if (self.isDestroyed || !self.currentAccountData || self.currentAccountData.id !== accountId) return;
+            self._showFileCheck(accountId, success ? data : null, errMsg);
+        });
+    },
+
+    _showFileCheck: function (accountId, data, errMsg) {
+        var self = this, T = SYNO.SDS.iCloudSync._T, enc = Ext.util.Format.htmlEncode;
+        var el = Ext.get("ics-ov-filecheck");
+        if (!el) return;
+        if (this._fileCheckTimer) clearTimeout(this._fileCheckTimer);
+        this._fileCheckTimer = null;
+        if (data && data.status === "running") {
+            el.update(enc(T("overview:file_check_running", [data.checked || 0, data.total || 0])));
+            this._fileCheckTimer = setTimeout(function () { self._loadFileCheck(accountId); }, 2000);
+            return;
+        }
+        var text = "", bad = false;
+        if (!data) {
+            text = errMsg || "";
+            bad = true;
+        } else if (data.status === "error") {
+            text = T("overview:file_check_failed");
+            bad = true;
+        } else if (data.status === "done") {
+            bad = (data.missing || 0) + (data.empty || 0) + (data.size || 0) > 0;
+            text = this._formatDate(data.finished_at) + ": " + (bad
+                ? T("overview:file_check_problems", [data.checked, data.missing, data.empty, data.size])
+                : T("overview:file_check_ok", [data.checked]));
+        }
+        el.update((text ? '<span' + (bad ? ' style="color:#b8860b;"' : '') + '>' + enc(text) + '</span> — ' : '') +
+            '<a href="#" id="ics-file-check-link" style="color:#057feb;text-decoration:underline;">' +
+            T("overview:btn_file_check") + '</a>');
+        document.getElementById("ics-file-check-link").onclick = function (e) {
+            e.preventDefault();
+            self._loadFileCheck(accountId, "start");
+        };
     },
 
     // While idle, check every 30s whether the scheduler started a sync —

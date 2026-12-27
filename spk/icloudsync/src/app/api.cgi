@@ -34,6 +34,7 @@ from handlers import notify as notify_handler
 from handlers import immich as immich_handler
 from handlers import drive as drive_handler
 from handlers import migrate as migrate_handler
+from handlers import check as check_handler
 
 HANDLERS = {
     "status": status_handler.handle,
@@ -49,6 +50,7 @@ HANDLERS = {
     "immich": immich_handler.handle,
     "drive": drive_handler.handle,
     "migrate": migrate_handler.handle,
+    "check": check_handler.handle,
 }
 
 # The frontend sends everything as POST. GET stays open only for reads, so
@@ -67,6 +69,7 @@ GET_ACTIONS = {
     ("drive", "get"), ("drive", "list"), ("drive", "app_info"),
     ("migrate", "check"),
     ("sync", "status"),
+    ("check", "status"),
     ("update", "check"),
 }
 
