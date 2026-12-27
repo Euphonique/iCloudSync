@@ -1987,7 +1987,8 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                         mtime=photo.created / 1000.0 if photo.created else None)
                     if jpg_path:
                         _apply_photo_date(jpg_path, photo.created, target_dir)
-                        if formats == "jpg_only":
+                        # Its other images exist only in the HEIC
+                        if formats == "jpg_only" and not heic_converter.has_more_images(fpath):
                             try:
                                 os.remove(fpath)
                             except OSError:
