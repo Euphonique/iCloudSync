@@ -17,10 +17,13 @@ DB_NAME = "sync_manifest.db"
 # Live Photo videos are stored as "<record_id>#live" rows. They count toward
 # storage but not toward the number of synced photos.
 LIVE_SUFFIX = "#live"
-# The same for the edited version of a photo
+# The same for the edited version of a photo and the second file of a
+# RAW+JPEG pair
 EDITED_SUFFIX = "#edited"
+PAIR_SUFFIX = "#pair"
 _IS_PHOTO = ("record_id NOT LIKE '%" + LIVE_SUFFIX + "' "
-             "AND record_id NOT LIKE '%" + EDITED_SUFFIX + "'")
+             "AND record_id NOT LIKE '%" + EDITED_SUFFIX + "' "
+             "AND record_id NOT LIKE '%" + PAIR_SUFFIX + "'")
 
 _CREATE_SQL = """
 CREATE TABLE IF NOT EXISTS synced_photos (

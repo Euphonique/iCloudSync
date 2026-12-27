@@ -243,6 +243,9 @@ class PhotoAsset:
         live = m.get("resOriginalVidComplRes", {}).get("value", {})
         self.is_live = bool(live.get("downloadURL")) and not self.is_video
 
+        # RAW+JPEG pair of a camera: the second file is a resource of its own
+        self.is_pair = bool(m.get("resOriginalAltRes", {}).get("value", {}).get("downloadURL"))
+
         # Edited in the Photos app: Apple keeps the result as a separate
         # resource of the asset record, the original stays in the master
         edited = a.get(self._edited_prefix + "Res", {}).get("value", {})
@@ -368,6 +371,44 @@ class LiveVideoAsset(PhotoAsset):
 
     def __repr__(self):
         return "<LiveVideoAsset: %s>" % self.filename
+
+
+class PairAsset(PhotoAsset):
+    """The second file of a RAW+JPEG pair (resOriginalAltRes): the JPEG if
+    the RAW is the original, or the other way round.
+
+    Shares the master record with the original, like LiveVideoAsset.
+    """
+
+    _EXTENSIONS = {"public.jpeg": ".JPG", "public.heic": ".HEIC", "public.heif": ".HEIF",
+                   "public.png": ".PNG", "public.tiff": ".TIF",
+                   "com.adobe.raw-image": ".DNG", "com.canon.cr2-raw-image": ".CR2",
+                   "com.canon.cr3-raw-image": ".CR3", "com.canon.crw-raw-image": ".CRW",
+                   "com.fuji.raw-image": ".RAF", "com.nikon.raw-image": ".NEF",
+                   "com.nikon.nrw-raw-image": ".NRW", "com.olympus.raw-image": ".ORF",
+                   "com.olympus.or-raw-image": ".ORF", "com.panasonic.rw2-raw-image": ".RW2",
+                   "com.pentax.raw-image": ".PEF", "com.sony.arw-raw-image": ".ARW"}
+
+    def _parse(self):
+        super()._parse()
+        m = self._master.get("fields", {})
+        res = m.get("resOriginalAltRes", {}).get("value", {})
+        self.item_type = m.get("resOriginalAltFileType", {}).get("value", "")
+        self.filename = os.path.splitext(self.filename)[0] + self._EXTENSIONS.get(self.item_type, ".RAW")
+        self.width = m.get("resOriginalAltWidth", {}).get("value", 0)
+        self.height = m.get("resOriginalAltHeight", {}).get("value", 0)
+        self.size = res.get("size", 0)
+        self.checksum = res.get("fileChecksum", "")
+        self.is_live = False
+        self.manifest_id = self.id + "#pair"
+
+    @property
+    def original_url(self):
+        res = self._master.get("fields", {}).get("resOriginalAltRes", {}).get("value", {})
+        return self._fix_url(res.get("downloadURL"))
+
+    def __repr__(self):
+        return "<PairAsset: %s>" % self.filename
 
 
 class EditedAsset(PhotoAsset):
