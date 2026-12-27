@@ -19,6 +19,7 @@ Built with the [SynoCommunity/spksrc](https://github.com/SynoCommunity/spksrc) c
 - **Multi-account** — several Apple IDs side by side, each with its own settings
 - **Parallel downloads** — 1/2/4/6/8 configurable per account
 - **Folder structure** — year / year-month / year-month-day / flat
+- **XMP files** — optionally write favorites, titles, descriptions, keywords and synced albums to `<photo file name>.xmp`, as darktable, digiKam and Immich read it
 - **Album folders** — Apple's folder tree is kept on disk and shown as a collapsible tree; a folder's checkbox selects every album below it
 - **Shared Library photos in your own albums** — Apple's album lists leave them out, the sync finds them
 - **HEIC / JPG conversion** — keep originals, convert, or both

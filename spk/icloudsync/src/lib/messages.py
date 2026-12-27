@@ -45,6 +45,7 @@ _CATALOG = [
     ("shared_album_gone", r"Shared album not found in iCloud: (.+)"),
     ("heic_failed", r"(\d+) HEIC->JPG conversion\(s\) failed"),
     ("immich_stopped", r"Immich upload stopped: (.+)"),
+    ("xmp_failed", r"(\d+) XMP file\(s\) could not be written"),
     ("immich_failed_files", r"(\d+) file\(s\) could not be uploaded to Immich"),
     ("photos_missing", r"(\d+) of (\d+) photos are missing on the NAS: (.+)"),
     ("immich_scan_failed", r"Immich library scan failed: (.+)"),
