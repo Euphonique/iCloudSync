@@ -17,7 +17,10 @@ DB_NAME = "sync_manifest.db"
 # Live Photo videos are stored as "<record_id>#live" rows. They count toward
 # storage but not toward the number of synced photos.
 LIVE_SUFFIX = "#live"
-_NOT_LIVE = "record_id NOT LIKE '%" + LIVE_SUFFIX + "'"
+# The same for the edited version of a photo
+EDITED_SUFFIX = "#edited"
+_IS_PHOTO = ("record_id NOT LIKE '%" + LIVE_SUFFIX + "' "
+             "AND record_id NOT LIKE '%" + EDITED_SUFFIX + "'")
 
 _CREATE_SQL = """
 CREATE TABLE IF NOT EXISTS synced_photos (
@@ -146,19 +149,23 @@ def mark_synced(account_id, record_id, album, filename, local_path, checksum=Non
         conn.close()
 
 
-def find_any_synced_path(account_id, record_id):
+def find_any_synced_path(account_id, record_id, checksum=None):
     """Return a local_path for any existing manifest row with this
     record_id (across all albums). Used to short-circuit a re-download
     by hardlinking an already-downloaded copy from Photostream or a
     sibling album. Returns None if no such row exists.
+
+    checksum: only a copy of exactly this version.
     """
     conn = _connect(account_id)
     try:
         rows = conn.execute(
-            "SELECT local_path FROM synced_photos WHERE record_id=?",
+            "SELECT local_path, checksum FROM synced_photos WHERE record_id=?",
             (record_id,)
         ).fetchall()
         for r in rows:
+            if checksum and r["checksum"] != checksum:
+                continue
             p = r["local_path"]
             if p and os.path.exists(p):
                 return p
@@ -197,7 +204,7 @@ def get_stats(account_id):
     """Get sync statistics for an account."""
     conn = _connect(account_id)
     try:
-        total = conn.execute("SELECT COUNT(*) as c FROM synced_photos WHERE " + _NOT_LIVE).fetchone()["c"]
+        total = conn.execute("SELECT COUNT(*) as c FROM synced_photos WHERE " + _IS_PHOTO).fetchone()["c"]
         albums = conn.execute("SELECT COUNT(DISTINCT album) as c FROM synced_photos").fetchone()["c"]
         last = conn.execute("SELECT MAX(synced_at) as t FROM synced_photos").fetchone()["t"]
         total_size = conn.execute("SELECT SUM(size) as s FROM synced_photos").fetchone()["s"] or 0
@@ -215,7 +222,7 @@ def count_unique_records(account_id):
     """Count distinct photos (record_ids) across all albums for an account."""
     conn = _connect(account_id)
     try:
-        row = conn.execute("SELECT COUNT(DISTINCT record_id) as c FROM synced_photos WHERE " + _NOT_LIVE).fetchone()
+        row = conn.execute("SELECT COUNT(DISTINCT record_id) as c FROM synced_photos WHERE " + _IS_PHOTO).fetchone()
         return row["c"] if row else 0
     finally:
         conn.close()
