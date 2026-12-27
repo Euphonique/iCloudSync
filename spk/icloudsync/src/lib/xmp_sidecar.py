@@ -117,8 +117,15 @@ def render(info, albums):
 
 
 def _is_ours(content):
-    """True if the file is unchanged since it was written here."""
-    m = re.search(re.escape(_MARK).encode() + b'="([0-9a-f]{64})"', content or b"")
+    """True if the file is unchanged since it was written here.
+
+    The digest is no secret, so anyone who may write to the target folder
+    can make a file pass. Ours never have a document type or entities, so a
+    file with them is not, and is never parsed: an entity bomb would blow
+    up the memory of the sync."""
+    if not content or b"<!DOCTYPE" in content or b"<!ENTITY" in content:
+        return False
+    m = re.search(re.escape(_MARK).encode() + b'="([0-9a-f]{64})"', content)
     return bool(m) and _digest(
         content[:m.start(1)] + _NO_DIGEST.encode() + content[m.end(1):]) == m.group(1).decode()
 
