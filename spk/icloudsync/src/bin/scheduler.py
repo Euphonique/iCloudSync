@@ -12,7 +12,6 @@ import os
 import signal
 import sys
 import threading
-import math
 import time
 import traceback
 
@@ -166,7 +165,7 @@ def _check_auth_notifications(acc):
         notifier.notify(
             account_id, "expiring",
             "expiring_title", "expiring_msg",
-            args=[apple_id, max(int(math.ceil(days_left)), 1)],  # 2.9 days left: "3 days"
+            args=[apple_id, max(int(days_left), 1)],
             throttle_hours=24 * 7,
             apple_id=apple_id,
         )
