@@ -9,6 +9,7 @@ import base64
 import json
 import os
 import re
+import urllib.parse
 
 from pyicloud_ipd.exceptions import PyiCloudAPIResponseException
 from pyicloud_ipd.services.photos import PhotoAlbum, PhotoAsset, _decode_b64_name
@@ -28,6 +29,16 @@ _EXTENSIONS = {
     "com.apple.m4v-video": (".M4V", ".mp4"),
     "com.apple.quicktime-movie": (".MOV", ".qt"),
 }
+
+
+def _apple_url(url):
+    """The address an album is read from, as Apple's list gives it. The
+    signed-in session goes there, so only to Apple over HTTPS."""
+    parsed = urllib.parse.urlsplit(url or "")
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not (host == "icloud.com" or host.endswith(".icloud.com")):
+        raise PyiCloudAPIResponseException("Shared album at an unexpected address: %s" % host)
+    return url
 
 
 def _value(record, field):
@@ -81,7 +92,7 @@ class SharedStreamAlbum(PhotoAlbum):
         attributes = info.get("attributes") or {}
         super().__init__(service, attributes.get("name") or info["albumguid"],
                          record_name=info["albumguid"], album_type="shared")
-        self._location = info["albumlocation"]
+        self._location = _apple_url(info["albumlocation"])
         self._ctag = info.get("albumctag", "")
 
     def _ask(self, command, **body):

@@ -59,7 +59,7 @@ class Apple:
         if last == "webgetalbumslist":
             assert url == "https://streams/42/sharedstreams/webgetalbumslist", url
             return s.answer({"albums": [
-                {"albumguid": k, "albumctag": "tag", "albumlocation": "https://p1/%s/" % k,
+                {"albumguid": k, "albumctag": "tag", "albumlocation": "https://p1-sharedstreams.icloud.com/%s/" % k,
                  "attributes": {"name": n}} for k, (n, _) in s.streams.items()]})
         if last == "webgetassetcount":
             return s.answer({"albumassetcount": len(s.streams[q["albumguid"]][1])})
@@ -161,7 +161,7 @@ class SharedTest(unittest.TestCase):
     def test_record_like_in_the_library(s):
         a = ss.SharedStreamAlbum(Svc(Apple({"g": ("G", [
             post(1, "A.HEIC", live=50, place="+12.5000-045.2500+519.0/"), post(2, "B.MOV", kind="public.mpeg-4")])})).real,
-            {"albumguid": "g", "albumlocation": "https://p1/g/", "attributes": {"name": "G"}})
+            {"albumguid": "g", "albumlocation": "https://p1-sharedstreams.icloud.com/g/", "attributes": {"name": "G"}})
         one, two = a.photos()
         s.assertEqual((one.size, one.created, one.is_live, one.location), (100, 1700000001000, True, (12.5, -45.25)))
         v = ps.LiveVideoAsset(one._master, one._asset)
