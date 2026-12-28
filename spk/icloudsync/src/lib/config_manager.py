@@ -445,6 +445,8 @@ def get_sync_config(account_id):
         "edited_photos": False,  # also save edited versions as <name>_edited.JPG/.MOV
         "parallel_downloads": 4,  # 1, 2, 4, 8
         "sync_interval_hours": 6,
+        # scheduled syncs only from this hour to that one, see time_window
+        "time_window": {"enabled": False, "from": 22, "to": 6},
         "xmp_sidecars": False,  # favorite, title and albums as <file name>.xmp
     }
 

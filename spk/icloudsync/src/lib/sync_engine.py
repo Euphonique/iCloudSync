@@ -919,6 +919,12 @@ def request_stop(account_id):
         pass
 
 
+def stop_scheduled(account_id):
+    """Stop a sync that runs in this process. Without the file marker: if the
+    sync just ended by itself, that would stop the next one."""
+    _stop_flags[account_id] = True
+
+
 def clear_stop(account_id):
     _stop_flags.pop(account_id, None)
     stop_file = os.path.join(config_manager.get_account_dir(account_id), ".stop_sync")
