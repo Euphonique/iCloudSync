@@ -16,6 +16,7 @@ import os
 
 import config_manager
 import notifier
+import overdue
 
 LOGGER = logging.getLogger("photo_outcome")
 
@@ -84,6 +85,7 @@ def _record(account_id, progress):
              "incomplete": state["incomplete"] + 1 if missing else 0}
     config_manager.atomic_write_json(_path(account_id), state)
     if not progress.unread:
+        overdue.succeeded(account_id, "photo")
         notifier.clear_marker(account_id, "photo_failed")
     elif state["failed"] >= TELL_TRANSIENT:
         notifier.notify(account_id, "photo_failed", "photo_failed_title", "photo_failed_msg",

@@ -29,6 +29,7 @@ import config_manager
 import fs_mode
 import icloud_client
 import notifier
+import overdue
 import path_guard
 from drive_client import (ROOT, ZONE, DriveClient, DownloadStopped, NotDownloadable, TokenExpired,
                           content_tag, folder_id, full_name, unlistable)
@@ -538,9 +539,13 @@ def poll(account_id):
     if not client.is_authenticated() and not client.restore_session():
         return False
     try:
-        return DriveClient(client.api).has_changes(token)
+        changed = DriveClient(client.api).has_changes(token)
     except TokenExpired:
         return True
+    # Nothing new is a successful sync too, unless the last run failed
+    if not changed and DriveProgress.load(account_id).status != "error":
+        overdue.succeeded(account_id, "drive")
+    return changed
 
 
 def _local_changes(account_id, settings, manifest):
@@ -792,6 +797,8 @@ class _DriveSync:
             p.status = "complete"
         p.phase = ""
         p.current = ""
+        if p.status == "complete":
+            overdue.succeeded(self.account_id, "drive")
         p.finished_at = int(time.time())
         p.save()
         # Survives the reset of the progress file when the next run starts

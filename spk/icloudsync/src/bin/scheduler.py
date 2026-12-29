@@ -55,6 +55,7 @@ try:
     import log_utils
     import notifier
     import photo_outcome
+    import overdue
     import sync_engine
     import drive_engine
 except Exception as _e:
@@ -204,6 +205,17 @@ def _drive_check(account_id):
             _drive_running.pop(account_id, None)
 
 
+def _drive_interval(account_id):
+    """Seconds between Drive checks, 0 while Drive does not run on its own."""
+    settings = config_manager.get_drive_settings(account_id)
+    if not settings["enabled"] or not drive_engine.first_run_done(account_id):
+        return 0
+    try:
+        return max(1, int(settings.get("poll_minutes", 5))) * 60
+    except (TypeError, ValueError):
+        return 300
+
+
 def _maybe_drive(account_id):
     settings = config_manager.get_drive_settings(account_id)
     # Like photos: nothing runs on its own before the first manual run
@@ -268,8 +280,18 @@ def _tick():
             _maybe_drive(account_id)
         except Exception:
             LOGGER.exception("Drive scheduling failed for %s", account_id)
+        try:
+            overdue.check(account_id, "drive", _drive_interval(account_id))
+        except Exception:
+            LOGGER.exception("Drive overdue check failed for %s", account_id)
         if acc.get("photos_enabled", True) is False:
             continue
+        # Before the "already running" check: a hanging run must alert too
+        try:
+            if _first_sync_done(account_id):
+                overdue.check(account_id, "photo", _interval_seconds(account_id))
+        except Exception:
+            LOGGER.exception("Overdue check failed for %s", account_id)
         with _running_lock:
             if account_id in _running:
                 continue
