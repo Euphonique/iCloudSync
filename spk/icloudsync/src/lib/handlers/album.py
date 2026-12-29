@@ -391,7 +391,8 @@ def _album_count(params):
         return err
 
     account_id = params.getvalue("account_id", "").strip()
-    album_name = params.getvalue("album", "").strip()
+    # Not stripped: iCloud names can begin or end with a space
+    album_name = params.getvalue("album", "")
     library = params.getvalue("library", "personal").strip()
     if not album_name:
         return {"success": False, "error": {"code": 311, "message": "album required"}}
@@ -426,7 +427,8 @@ def _list_photos(params):
         return err
 
     account_id = params.getvalue("account_id", "").strip()
-    album_name = params.getvalue("album", "All Photos").strip()
+    # Not stripped: iCloud names can begin or end with a space
+    album_name = params.getvalue("album", "All Photos")
     limit = int(params.getvalue("limit", "50"))
     offset = int(params.getvalue("offset", "0"))
     library = params.getvalue("library", "personal").strip()

@@ -367,7 +367,8 @@ def _set_album(params):
         return {"success": False, "error": {"code": 305,
             "message": "The album selection cannot be changed while a sync is running. Please stop the sync first."}}
 
-    album_name = params.getvalue("album", "").strip()
+    # Not stripped: iCloud names can begin or end with a space
+    album_name = params.getvalue("album", "")
     if not album_name:
         return {"success": False, "error": {"code": 311, "message": "album required"}}
 
