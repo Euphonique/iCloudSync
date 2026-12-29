@@ -27,6 +27,7 @@ cp "$SRC_DIR"/bin/sync_runner.py "$STAGE/bin/"
 cp "$SRC_DIR"/bin/move_runner.py "$STAGE/bin/"
 cp "$SRC_DIR"/bin/drive_runner.py "$STAGE/bin/"
 cp "$SRC_DIR"/bin/check_runner.py "$STAGE/bin/"
+cp "$SRC_DIR"/bin/free_runner.py "$STAGE/bin/"
 chmod 755 "$STAGE"/bin/*.py
 cp -R "$SRC_DIR/bin/heif" "$STAGE/bin/"
 chmod +x "$STAGE"/bin/heif/*/heif-convert 2>/dev/null || true
@@ -184,10 +185,12 @@ except Exception as e:
         }
         pkill -f "$TARGET_DIR/bin/sync_runner.py" 2>/dev/null || true
         pkill -f "$TARGET_DIR/bin/drive_runner.py" 2>/dev/null || true
+        pkill -f "$TARGET_DIR/bin/free_runner.py" 2>/dev/null || true
         pkill -f "$TARGET_DIR/bin/scheduler.py" 2>/dev/null || true
         sleep 1
         pkill -9 -f "$TARGET_DIR/bin/sync_runner.py" 2>/dev/null || true
         pkill -9 -f "$TARGET_DIR/bin/drive_runner.py" 2>/dev/null || true
+        pkill -9 -f "$TARGET_DIR/bin/free_runner.py" 2>/dev/null || true
         pkill -9 -f "$TARGET_DIR/bin/scheduler.py" 2>/dev/null || true
         exit 0
         ;;
@@ -245,10 +248,12 @@ cat > "$BUILD_DIR/scripts/preuninst" <<'EOF'
 TARGET_DIR="/var/packages/iCloudSync/target"
 pkill -f "$TARGET_DIR/bin/sync_runner.py" 2>/dev/null || true
 pkill -f "$TARGET_DIR/bin/drive_runner.py" 2>/dev/null || true
+pkill -f "$TARGET_DIR/bin/free_runner.py" 2>/dev/null || true
 pkill -f "$TARGET_DIR/bin/scheduler.py" 2>/dev/null || true
 sleep 1
 pkill -9 -f "$TARGET_DIR/bin/sync_runner.py" 2>/dev/null || true
 pkill -9 -f "$TARGET_DIR/bin/drive_runner.py" 2>/dev/null || true
+pkill -9 -f "$TARGET_DIR/bin/free_runner.py" 2>/dev/null || true
 pkill -9 -f "$TARGET_DIR/bin/scheduler.py" 2>/dev/null || true
 sed -i "/#iCloudSync/d" /etc/crontab 2>/dev/null || true
 rm -f /etc/cron.d/iCloudSync 2>/dev/null || true

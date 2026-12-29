@@ -26,6 +26,7 @@ Built with the [SynoCommunity/spksrc](https://github.com/SynoCommunity/spksrc) c
 - **Live Photos** — optionally save the video part as `.MOV` next to the photo (same name, as Synology Photos and Apple's export expect)
 - **RAW+JPEG pairs** — optionally save the second file of a pair next to the first
 - **Edited photos and videos** — optionally save the version edited in the Photos app (crop, filter, corrections) as `_edited` next to the original
+- **Free iCloud storage** — optionally move photos that are completely saved on the NAS to "Recently Deleted" in iCloud, by hand or after every sync — see [Free iCloud storage](#free-icloud-storage)
 - **Correct file dates** — every file gets the photo's capture date from iCloud, so photos without EXIF date (screenshots, messenger images) sort correctly in Synology Photos and Immich
 - **Apple 2FA** via trusted-device push or SMS fallback
 - **Native DSM UI** — built with SYNO.ux components
@@ -89,6 +90,28 @@ The file list in the **Folders** tab shows every file with its sync state. Right
 - **Download list** — collect files from several folders and download them as one ZIP
 - **Rename** and **Delete in iCloud** (to *Recently Deleted*)
 - **Show in target folder** — opens the synced copy in File Station
+
+## Free iCloud storage
+
+The tab **Free iCloud storage** moves photos that are saved on the NAS to "Recently Deleted" in iCloud. Nothing is deleted unless you start it or turn on the automatic run.
+
+**They disappear from all devices of the account.** Apple deletes them for good after about 30 days, only then is the storage free. After that the NAS may hold the only copy: have a backup outside this NAS first.
+
+1. Choose which photos stay: those of the last 30 days to 3 years or from a date on, favorites, chosen albums.
+2. **Scan** shows how many photos can be deleted and why the others stay.
+3. **Delete in iCloud** deletes exactly these after a confirmation.
+
+**Delete automatically after every sync** does the same at the end of every photo sync, for at most 30 minutes. It can be turned on after a scan and turns itself off when a scan with other settings is started.
+
+A photo stays in iCloud if
+
+- it was taken or added after the limit, or has no date
+- the original, the video of a Live Photo, the second file of a RAW+JPEG pair or the edited version is not on the NAS. The files are read completely and compared with Apple's checksum before every deletion
+- Apple has something the sync does not save: bursts, the edited video of a Live Photo
+- it belongs to the Shared Library, which is never touched
+- it was deleted here before and you restored it: it is never deleted again
+
+With "Overwrite" for files with the same name, nothing is deleted. The file `free_icloud_deleted.jsonl` in the folder of the account lists every photo Apple was asked to delete, and the outcome.
 
 ## Moving from iCloud Photo Sync
 

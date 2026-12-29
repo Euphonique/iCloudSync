@@ -218,6 +218,13 @@ def prepare(account_id, photos_svc, albums, stopped=lambda: False, on_first=lamb
     return failed
 
 
+def members(account_id, photos_svc, records, stopped=lambda: False):
+    """Assets in any of these albums (record names), read from Apple up to now.
+    Can also contain deleted photos. Raises if they could not be read."""
+    state = _refresh(account_id, photos_svc, stopped, lambda: None)
+    return {asset for record in records for asset in state["albums"].get(record, ())}
+
+
 def apply_known(account_id, album):
     """For the Albums tab: what the last sync found, without reading anything."""
     if album is not None and album.album_type == "user" and not album.zone_id:
