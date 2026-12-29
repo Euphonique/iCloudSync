@@ -143,9 +143,9 @@ SYNO.SDS.iCloudSync._showMsg = function (title, msg, level) {
 SYNO.SDS.iCloudSync.fmtDate = function (ts) {
     if (!ts || ts <= 0) return "—";
     var d = new Date(ts * 1000);
-    // Always two digits for day and month: 03.08.2026 14:05
-    return d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" }) + " " +
-        d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    // In the browser's format, always with two digits for day and month
+    return d.toLocaleDateString(undefined, { day: "2-digit", month: "2-digit", year: "numeric" }) + " " +
+        d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 };
 
 // "in 5 min" / "in 2 h 10 min" / a date, for the next scheduled run
@@ -1470,7 +1470,7 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
         if (!data || !data.manifest) return;
         var self = this;
         var m = data.manifest;
-        var syncedText = m.total_synced > 0 ? SYNO.SDS.iCloudSync._T("overview:items_synced", [m.total_synced.toLocaleString("de-DE")]) : SYNO.SDS.iCloudSync._T("overview:not_yet_synced");
+        var syncedText = m.total_synced > 0 ? SYNO.SDS.iCloudSync._T("overview:items_synced", [m.total_synced.toLocaleString()]) : SYNO.SDS.iCloudSync._T("overview:not_yet_synced");
         var sizeText = this._formatSize(m.total_size);
         // The end of the last run, like on the Drive page — not the time
         // the newest photo arrived
@@ -1646,8 +1646,8 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                 if (up) {
                     var fmtSize = SYNO.SDS.iCloudSync.Drive.fmtSize;
                     pct = up.bytes_total > 0 ? Math.min(100, Math.floor(up.bytes_done * 100 / up.bytes_total)) : 0;
-                    progressText = SYNO.SDS.iCloudSync._T("overview:progress_immich", [pct, up.done.toLocaleString("de-DE"),
-                        up.total.toLocaleString("de-DE"), fmtSize(up.bytes_done), fmtSize(up.bytes_total), up.album]);
+                    progressText = SYNO.SDS.iCloudSync._T("overview:progress_immich", [pct, up.done.toLocaleString(),
+                        up.total.toLocaleString(), fmtSize(up.bytes_done), fmtSize(up.bytes_total), up.album]);
                     if (up.seconds_left !== null) {
                         progressText += " " + SYNO.SDS.iCloudSync._T("overview:progress_immich_left",
                             [SYNO.SDS.iCloudSync.whenText(Math.floor(Date.now() / 1000) + up.seconds_left)]);
@@ -1744,7 +1744,7 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                 var pct = total > 0 ? Math.min(100, Math.round(processed * 100 / total)) : 0;
                 var txt = SYNO.SDS.iCloudSync._T("overview:status_move_preparing");
                 if (total > 0) {
-                    txt = SYNO.SDS.iCloudSync._T("overview:progress_moved_files", [pct, processed.toLocaleString("de-DE"), total.toLocaleString("de-DE")]);
+                    txt = SYNO.SDS.iCloudSync._T("overview:progress_moved_files", [pct, processed.toLocaleString(), total.toLocaleString()]);
                     if (data.current_file) {
                         txt += " (" + Ext.util.Format.htmlEncode(data.current_file) + ")";
                     }
@@ -1770,7 +1770,7 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                     self.appWin.statusBar.body.update(SYNO.SDS.iCloudSync._T("overview:status_move_complete"));
                     SYNO.SDS.iCloudSync._showMsg(
                         SYNO.SDS.iCloudSync._T("overview:status_move_complete"),
-                        SYNO.SDS.iCloudSync._T("overview:msg_files_moved", [(data.moved_files || 0).toLocaleString("de-DE")]) +
+                        SYNO.SDS.iCloudSync._T("overview:msg_files_moved", [(data.moved_files || 0).toLocaleString()]) +
                         (data.failed_files ? "<br>" + SYNO.SDS.iCloudSync._T("overview:msg_move_errors", [data.failed_files]) : ""),
                         "info"
                     );
@@ -1950,7 +1950,7 @@ Ext.define("SYNO.SDS.iCloudSync.AlbumGrid", {
                         var count = record.get("photo_count");
                         var countStr = type === "folder" ? ""
                             : (count < 0) ? '<span style="color: #ccc;">…</span>'
-                            : count.toLocaleString("de-DE");
+                            : count.toLocaleString();
                         var indent = depth > 0 ? "padding-left: " + (depth * 20) + "px; " : "";
                         return '<span style="' + indent + 'font-size: 13px; line-height: 22px;">' + icon + ' ' +
                                Ext.util.Format.htmlEncode(val) +
@@ -3170,9 +3170,9 @@ Ext.define("SYNO.SDS.iCloudSync.AlbumGrid", {
 
             if (footer) {
                 if (v.done) {
-                    footer.innerHTML = SYNO.SDS.iCloudSync._T("album:footer_photos_shown", [v.loaded.toLocaleString("de-DE")]);
+                    footer.innerHTML = SYNO.SDS.iCloudSync._T("album:footer_photos_shown", [v.loaded.toLocaleString()]);
                 } else {
-                    footer.innerHTML = SYNO.SDS.iCloudSync._T("album:footer_loading_count", [v.loaded.toLocaleString("de-DE"), v.total ? v.total.toLocaleString("de-DE") : "?"]);
+                    footer.innerHTML = SYNO.SDS.iCloudSync._T("album:footer_loading_count", [v.loaded.toLocaleString(), v.total ? v.total.toLocaleString() : "?"]);
                 }
             }
 
@@ -3593,7 +3593,7 @@ Ext.define("SYNO.SDS.iCloudSync.SyncSettings", {
                         var msg = SYNO.SDS.iCloudSync._T("settings:msg_target_dir_changed", [
                             Ext.util.Format.htmlEncode(oldDir),
                             Ext.util.Format.htmlEncode(newDir),
-                            n.toLocaleString("de-DE")
+                            n.toLocaleString()
                         ]);
                         SYNO.SDS.iCloudSync._showTargetMoveDialog(
                             SYNO.SDS.iCloudSync._T("settings:dialog_change_target_dir"), msg, function (choice) {
@@ -4593,7 +4593,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveStatus", {
         if (p.failed || p.conflicts) warnings.unshift(T("drive:warn_issues", [p.failed || 0, p.conflicts || 0]));
         var rows = [
             [T("overview:label_synced"), (st.files || p.finished_at)
-                ? T("drive:stats", [(st.files || 0).toLocaleString("de-DE"), (st.folders || 0).toLocaleString("de-DE")])
+                ? T("drive:stats", [(st.files || 0).toLocaleString(), (st.folders || 0).toLocaleString()])
                 : T("overview:not_yet_synced")],
             [T("overview:label_storage"), st.size ? D.fmtSize(st.size) : "—"],
             [T("overview:label_last_sync"), SYNO.SDS.iCloudSync.fmtDate(st.last_run || p.finished_at)],
@@ -5588,7 +5588,7 @@ Ext.define("SYNO.SDS.iCloudSync.DriveSettings", {
                 var enc = Ext.util.Format.htmlEncode;
                 SYNO.SDS.iCloudSync._showTargetMoveDialog(T("settings:dialog_change_target_dir"),
                     T("drive:msg_target_changed", [enc(errObj.old_target_dir || ""), enc(errObj.new_target_dir || ""),
-                                                   (errObj.manifest_total || 0).toLocaleString("de-DE")]),
+                                                   (errObj.manifest_total || 0).toLocaleString()]),
                     function (choice) { if (choice !== "cancel") self.save(true, choice); });
                 return;
             }
