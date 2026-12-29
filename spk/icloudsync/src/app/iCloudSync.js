@@ -936,6 +936,7 @@ Ext.define("SYNO.SDS.iCloudSync.DetailPanel", {
         this.folderTab = new SYNO.SDS.iCloudSync.SyncSettings({ appWin: config.appWin, part: "folder" });
         this.settingsTab = new SYNO.SDS.iCloudSync.GeneralSettings(w);
         this.immichTab = new SYNO.SDS.iCloudSync.ImmichSettings(w);
+        this.freeTab = new SYNO.SDS.iCloudSync.FreeIcloudSettings(w);
         this.driveStatusTab = new SYNO.SDS.iCloudSync.DriveStatus(w);
         this.driveFoldersTab = new SYNO.SDS.iCloudSync.DriveFolders(w);
         this.driveTargetTab = new SYNO.SDS.iCloudSync.DriveSettings({ appWin: config.appWin, part: "target" });
@@ -946,7 +947,7 @@ Ext.define("SYNO.SDS.iCloudSync.DetailPanel", {
 
         this.views = {
             account: [this.accountTab],
-            photos: [this.overviewTab, this.albumTab, this.folderTab, this.immichTab, this.settingsTab],
+            photos: [this.overviewTab, this.albumTab, this.folderTab, this.immichTab, this.freeTab, this.settingsTab],
             drive: [this.driveStatusTab, this.driveFoldersTab, this.driveTargetTab, this.driveSettingsTab],
             notify: [this.notifyTab],
             log: [this.logTab],
@@ -1014,6 +1015,7 @@ Ext.define("SYNO.SDS.iCloudSync.DetailPanel", {
         if (this.overviewTab.clearAccount) this.overviewTab.clearAccount();
         this.albumTab.currentAccountId = null;
         this.immichTab.accountId = null;
+        this.freeTab.accountId = null;
         this.folderTab.currentAccountId = null;
         this.settingsTab.clearAccount();
         this.driveTabs.forEach(function (t) { t.clearAccount(); });
@@ -1030,6 +1032,7 @@ Ext.define("SYNO.SDS.iCloudSync.DetailPanel", {
         this.folderTab.loadConfig(accountData.id);
         this.settingsTab.loadAccount(accountData.id);
         this.immichTab.loadAccount(accountData.id);
+        this.freeTab.loadAccount(accountData.id);
         this.driveTabs.forEach(function (t) { t.loadAccount(accountData); });
         if (accountData.status === "authenticated") {
             if (this.getActiveTab() === this.albumTab) {
@@ -1638,7 +1641,8 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                     } else {
                         progressText = SYNO.SDS.iCloudSync._T("overview:progress_files", [pct, processed, data.total_photos]);
                     }
-                    if (data.current_album) progressText += " (" + data.current_album + ")";
+                    if (data.current_album) progressText += " (" + (data.current_album === "@free_icloud"
+                        ? SYNO.SDS.iCloudSync._T("free:progress") : data.current_album) + ")";
                     statusMsg = progressText;
                 }
                 // Downloading pauses while an album's files go to Immich
@@ -4298,6 +4302,292 @@ Ext.define("SYNO.SDS.iCloudSync.ImmichSettings", {
                 }
             });
             SYNO.SDS.iCloudSync._showMsg(T("immich:tab"), T("immich:msg_saved"), "info");
+        });
+    }
+});
+
+// --- Free iCloud storage (per account), see lib/free_icloud.py ---
+Ext.define("SYNO.SDS.iCloudSync.FreeIcloudSettings", {
+    extend: "Ext.Panel",
+
+    constructor: function (config) {
+        var self = this, T = SYNO.SDS.iCloudSync._T;
+        var changed = function () { self._buttons(); };
+        this.albums = {};  // to keep: {record: title}
+        this.scanBtn = new SYNO.ux.Button({ text: T("free:btn_scan"), btnStyle: "blue", handler: function () { self._scan(); } });
+        this.listBtn = new SYNO.ux.Button({ text: T("free:btn_list"), handler: function () { self._showList(0); } });
+        this.deleteBtn = new SYNO.ux.Button({ text: T("free:btn_delete"), btnStyle: "red", handler: function () { self._delete(); } });
+        this.stopBtn = new SYNO.ux.Button({ text: T("free:btn_stop"), handler: function () { self._request({ action: "stop" }); } });
+        var gap = function () { return { xtype: "box", width: 10 }; };
+        this.form = new SYNO.ux.FormPanel({
+            border: false,
+            autoScroll: true,
+            padding: "16px 20px",
+            labelWidth: 160,
+            items: [
+                { xtype: "displayfield", hideLabel: true,
+                  value: '<div style="font-size: 13px; color: #555; margin-bottom: 8px;">' + T("free:intro") + '</div>' },
+                { xtype: "displayfield", hideLabel: true,
+                  value: '<div style="font-size: 13px; color: #b8860b; margin-bottom: 12px;">' + T("free:backup_hint") + '</div>' },
+                { xtype: "syno_combobox", fieldLabel: T("free:label_days"), name: "free_days", width: 220,
+                  store: new Ext.data.ArrayStore({ fields: ["val", "label"], data: [
+                      [30, T("free:days", [30])], [60, T("free:days", [60])], [90, T("free:days", [90])],
+                      [365, T("free:year")], [730, T("free:years", [2])], [1095, T("free:years", [3])],
+                      [0, T("free:date")]
+                  ]}),
+                  displayField: "label", valueField: "val",
+                  mode: "local", triggerAction: "all", editable: false, value: 365,
+                  listeners: { select: changed } },
+                { xtype: "syno_textfield", fieldLabel: T("free:label_before"), name: "free_before", width: 220,
+                  emptyText: "2024-12-31", hidden: true, enableKeyEvents: true, listeners: { keyup: changed, change: changed } },
+                { xtype: "syno_checkbox", fieldLabel: T("free:label_keep"), name: "free_favorites", checked: true,
+                  boxLabel: T("free:keep_favorites"), listeners: { check: changed } },
+                { xtype: "displayfield", fieldLabel: " ", labelSeparator: "", name: "free_albums", value: "" },
+                { xtype: "container", layout: "hbox", height: 36, style: "margin: 14px 0 4px;",
+                  items: [this.scanBtn, gap(), this.listBtn, gap(), this.deleteBtn, gap(), this.stopBtn] },
+                { xtype: "displayfield", hideLabel: true, name: "free_state", value: "" },
+                { xtype: "syno_checkbox", hideLabel: true, name: "free_auto", boxLabel: T("free:auto"),
+                  listeners: { check: function (cb, on) { self._setAuto(on); } } },
+                { xtype: "displayfield", hideLabel: true,
+                  value: '<div style="font-size: 12px; color: #555; margin: 0 0 0 22px;">' + T("free:auto_hint") + '</div>' }
+            ]
+        });
+        var cfg = Ext.apply({
+            title: T("free:tab"),
+            layout: "fit",
+            border: false,
+            items: [this.form],
+            listeners: {
+                activate: function () { self._request({ action: "get" }); },
+                afterrender: function () {
+                    self.body.on("click", function (e) { e.stopEvent(); self._chooseAlbums(); }, null,
+                        { delegate: "a.ics-free-albums" });
+                }
+            }
+        }, config);
+        delete cfg.appWin;
+        this.appWin = config.appWin;
+        this.callParent([cfg]);
+    },
+
+    loadAccount: function (accountId) {
+        if (accountId !== this.accountId) this.data = this._shown = null;
+        this.accountId = accountId;
+        if (this.isVisible()) this._request({ action: "get" });
+    },
+
+    _field: function (name) { return this.form.getForm().findField(name); },
+
+    // Every answer except list and albums is the whole state
+    _request: function (params) {
+        var self = this, accountId = this.accountId, T = SYNO.SDS.iCloudSync._T;
+        if (!accountId) return;
+        this.appWin.apiRequest("free_icloud", Ext.apply({ account_id: accountId }, params), function (success, data, errMsg) {
+            if (accountId !== self.accountId) return;
+            if (success) { self._apply(data); return; }
+            if (self.data) self._apply(self.data);
+            if (params.action !== "get") {
+                SYNO.SDS.iCloudSync._showMsg(T("overview:status_error"), Ext.util.Format.htmlEncode(errMsg || ""), "error");
+            }
+        });
+    },
+
+    _busy: function () {
+        var status = this.data && this.data.state.status;
+        return status === "scan" || status === "delete";
+    },
+
+    _rules: function () {
+        var days = parseInt(this._field("free_days").getValue(), 10) || 0;
+        return { days: days, before: days ? "" : String(this._field("free_before").getValue() || "").trim(),
+                 favorites: !!this._field("free_favorites").getValue(), albums: this.albums };
+    },
+
+    // The rules in the form are those of the saved scan
+    _same: function () {
+        var key = function (r) {
+            return Ext.encode([r.days, r.before, r.favorites, Object.keys(r.albums).sort()]);
+        };
+        return !!this.data && key(this._rules()) === key(this.data.rules);
+    },
+
+    _buttons: function () {
+        var data = this.data, busy = this._busy(), T = SYNO.SDS.iCloudSync._T, enc = Ext.util.Format.htmlEncode;
+        var scan = data && data.state.scan, found = !!(scan && scan.count);
+        var titles = Object.keys(this.albums).map(function (k) { return this.albums[k]; }, this);
+        this._field("free_before").setVisible(this._rules().days === 0);
+        this._field("free_albums").setValue(
+            (titles.length ? T("free:keep_albums", [enc(titles.join(", "))]) : T("free:keep_no_albums")) +
+            ' <a href="#" class="ics-free-albums" style="color:#057feb;text-decoration:underline;">' + T("free:btn_albums") + '</a>');
+        this.scanBtn.setDisabled(!data || busy);
+        this.listBtn.setDisabled(busy || !found);
+        this.deleteBtn.setDisabled(busy || !found || !data.scan_valid || !this._same());
+        this.stopBtn.setDisabled(!busy);
+        this._field("free_auto").setDisabled(!data || busy || (!data.auto && !this._same()));
+    },
+
+    _apply: function (data) {
+        var self = this, rules = data.rules;
+        this.data = data;
+        // What the user is changing right now stays
+        var saved = Ext.encode(rules);
+        if (this._shown !== saved) {
+            this._shown = saved;
+            this._field("free_days").setValue(rules.days);
+            this._field("free_before").setValue(rules.before);
+            this._field("free_favorites").setValue(rules.favorites);
+            this.albums = Ext.apply({}, rules.albums);
+        }
+        this._applying = true;
+        this._field("free_auto").setValue(data.auto);
+        this._applying = false;
+        this._field("free_state").setValue('<div style="font-size: 13px; line-height: 1.6; margin: 8px 0 14px;">' +
+            this._stateText(data.state) + '</div>');
+        this._buttons();
+        if (this._timer) clearTimeout(this._timer);
+        this._timer = null;
+        if (this._busy() && this.isVisible()) {
+            this._timer = setTimeout(function () { self._request({ action: "get" }); }, 2000);
+        }
+    },
+
+    _kept: function (kept) {
+        var T = SYNO.SDS.iCloudSync._T;
+        var lines = ["recent", "favorite", "album", "not_saved", "special", "restored", "no_date", "shared", "gone"].filter(function (k) {
+            return kept && kept[k];
+        }).map(function (k) { return T("free:kept_" + k, [kept[k]]); });
+        return lines.length ? "<br>" + T("free:kept") + " " + lines.join(", ") : "";
+    },
+
+    _resultText: function (r) {
+        var T = SYNO.SDS.iCloudSync._T, enc = Ext.util.Format.htmlEncode;
+        return T("free:deleted", [r.deleted || 0, SYNO.SDS.iCloudSync.Drive.fmtSize(r.size), enc(SYNO.SDS.iCloudSync.fmtDate(r.at))]) +
+            (r.failed ? " " + T("free:failed", [r.failed]) : "") + this._kept(r.kept);
+    },
+
+    _stateText: function (s) {
+        var T = SYNO.SDS.iCloudSync._T, enc = Ext.util.Format.htmlEncode, lines = [];
+        if (s.status === "scan" || s.status === "delete") {
+            lines.push(T("free:running_" + s.status, [s.checked || 0, s.total || 0]));
+        }
+        if (s.status === "error") lines.push('<span style="color:#c00;">' + enc(SYNO.SDS.iCloudSync.errText(s.error_key, s.error_args, s.error)) + '</span>');
+        if (s.scan) {
+            lines.push("<b>" + T("free:found", [s.scan.count, SYNO.SDS.iCloudSync.Drive.fmtSize(s.scan.size), s.scan.library]) + "</b> " +
+                enc(SYNO.SDS.iCloudSync.fmtDate(s.scan.at)) + this._kept(s.scan.kept));
+        }
+        if (s.last) lines.push(this._resultText(s.last));
+        if (s.auto) lines.push(T("free:last_auto") + " " + (s.auto.error
+            ? '<span style="color:#c00;">' + enc(SYNO.SDS.iCloudSync.errText(s.auto.error_key, s.auto.error_args, s.auto.error)) + '</span>' : this._resultText(s.auto)));
+        return lines.join("<br>");
+    },
+
+    _scan: function () {
+        var T = SYNO.SDS.iCloudSync._T, self = this, rules = this._rules();
+        var go = function () { self._request({ action: "scan", rules: Ext.encode(rules) }); };
+        if (!(this.data.auto && !this._same())) { go(); return; }
+        SYNO.SDS.iCloudSync._showDialog({
+            title: T("free:btn_scan"), msg: T("free:confirm_auto_off"), level: "question",
+            buttons: [{ text: T("common:cancel"), choice: "cancel" }, { text: T("free:btn_scan"), primary: true, choice: "ok" }],
+            onClick: function (choice) { if (choice === "ok") go(); }
+        });
+    },
+
+    _delete: function () {
+        var T = SYNO.SDS.iCloudSync._T, self = this, scan = this.data.state.scan;
+        SYNO.SDS.iCloudSync._showDialog({
+            title: T("free:confirm_title", [scan.count]),
+            msg: T("free:confirm", [scan.count, SYNO.SDS.iCloudSync.Drive.fmtSize(scan.size)]),
+            level: "warning", width: 540, height: 300,
+            buttons: [
+                { text: T("common:cancel"), choice: "cancel" },
+                { text: T("free:btn_delete_n", [scan.count]), danger: true, choice: "ok" }
+            ],
+            onClick: function (choice) {
+                if (choice === "ok") self._request({ action: "delete", scan: scan.at, count: scan.count });
+            }
+        });
+    },
+
+    _setAuto: function (on) {
+        var T = SYNO.SDS.iCloudSync._T, self = this;
+        if (this._applying || !this.data) return;
+        if (!on) { this._request({ action: "auto", enabled: "false" }); return; }
+        var back = function () { self._apply(self.data); };
+        if (!this.data.scan_valid || !this.data.rules.days) {
+            back();
+            SYNO.SDS.iCloudSync._showMsg(T("free:tab"), T(this.data.rules.days ? "free:auto_scan_first" : "free:auto_needs_days"), "info");
+            return;
+        }
+        SYNO.SDS.iCloudSync._showDialog({
+            title: T("free:confirm_auto_title"),
+            msg: T("free:confirm_auto", [this.data.state.scan.count]),
+            level: "warning", width: 540, height: 300,
+            buttons: [
+                { text: T("common:cancel"), choice: "cancel" },
+                { text: T("free:btn_auto"), danger: true, choice: "ok" }
+            ],
+            onClick: function (choice) {
+                if (choice === "ok") self._request({ action: "auto", enabled: "true" });
+                else back();
+            }
+        });
+    },
+
+    _chooseAlbums: function () {
+        var T = SYNO.SDS.iCloudSync._T, enc = Ext.util.Format.htmlEncode, self = this, accountId = this.accountId;
+        if (!this.data || this._busy()) return;
+        this.appWin.apiRequest("free_icloud", { action: "albums", account_id: accountId }, function (success, data, errMsg) {
+            if (accountId !== self.accountId) return;
+            if (!success) {
+                SYNO.SDS.iCloudSync._showMsg(T("overview:status_error"), enc(errMsg || ""), "error");
+                return;
+            }
+            // Those that are gone in iCloud can only be removed here
+            var known = data.albums.map(function (a) { return a[0]; });
+            var list = data.albums.concat(Object.keys(self.albums).filter(function (k) { return known.indexOf(k) < 0; })
+                .map(function (k) { return [k, self.albums[k]]; }));
+            var html = list.map(function (a, i) {
+                return '<label style="display:block;padding:3px 0;"><input type="checkbox" class="ics-free-album" value="' + i + '"' +
+                    (self.albums[a[0]] ? " checked" : "") + '> ' + enc(a[1]) + '</label>';
+            }).join("");
+            var win = SYNO.SDS.iCloudSync._showDialog({
+                title: T("free:albums_title"), level: "question", width: 480, height: 440,
+                msg: '<div style="height: 300px; overflow: auto;">' + (html || T("free:no_albums")) + '</div>',
+                buttons: [{ text: T("common:cancel"), choice: "cancel" }, { text: T("common:ok"), primary: true, choice: "ok" }],
+                onClick: function (choice) {
+                    if (choice !== "ok") return;
+                    self.albums = {};
+                    list.forEach(function (a, i) { if (ticked[i]) self.albums[a[0]] = a[1]; });
+                    self._buttons();
+                }
+            });
+            // The window is closed before onClick
+            var ticked = list.map(function (a) { return !!self.albums[a[0]]; });
+            win.body.on("change", function (e, el) { ticked[parseInt(el.value, 10)] = el.checked; }, null,
+                { delegate: "input.ics-free-album" });
+        }, 60000);
+    },
+
+    _showList: function (offset) {
+        var T = SYNO.SDS.iCloudSync._T, enc = Ext.util.Format.htmlEncode, self = this;
+        this.appWin.apiRequest("free_icloud", { action: "list", account_id: this.accountId, offset: offset }, function (success, data, errMsg) {
+            if (!success) {
+                SYNO.SDS.iCloudSync._showMsg(T("overview:status_error"), enc(errMsg || ""), "error");
+                return;
+            }
+            var rows = data.photos.map(function (p) {
+                return '<tr><td style="padding:2px 12px 2px 0;">' + enc(p.name) + '</td><td style="padding:2px 12px 2px 0;">' +
+                    SYNO.SDS.iCloudSync.fmtDate(p.date / 1000) + '</td><td style="text-align:right;">' +
+                    SYNO.SDS.iCloudSync.Drive.fmtSize(p.size) + '</td></tr>';
+            }).join("");
+            var end = offset + data.photos.length, buttons = [{ text: T("common:ok"), primary: true, choice: "ok" }];
+            if (end < data.total) buttons.unshift({ text: T("free:btn_more"), choice: "more" });
+            SYNO.SDS.iCloudSync._showDialog({
+                title: T("free:list_title", [data.photos.length ? offset + 1 : 0, end, data.total]), level: "info", width: 620, height: 460,
+                msg: '<div style="height: 320px; overflow: auto;"><table>' + rows + '</table></div>',
+                buttons: buttons,
+                onClick: function (choice) { if (choice === "more") self._showList(end); }
+            });
         });
     }
 });

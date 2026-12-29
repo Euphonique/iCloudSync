@@ -39,6 +39,7 @@ icloudsync_extra_install:
 	@install -m 755 src/bin/move_runner.py $(STAGING_INSTALL_PREFIX)/bin/
 	@install -m 755 src/bin/drive_runner.py $(STAGING_INSTALL_PREFIX)/bin/
 	@install -m 755 src/bin/check_runner.py $(STAGING_INSTALL_PREFIX)/bin/
+	@install -m 755 src/bin/free_runner.py $(STAGING_INSTALL_PREFIX)/bin/
 	@# Python library modules
 	@cp -R src/lib/*.py $(STAGING_INSTALL_PREFIX)/lib/
 	@cp -R src/lib/handlers $(STAGING_INSTALL_PREFIX)/lib/

@@ -7,6 +7,7 @@ import re
 import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
+from email.utils import parsedate_to_datetime
 
 from requests import Session as _RawSession
 
@@ -1027,6 +1028,68 @@ class PhotosService:
             if master and self._visible(r):
                 found.append(((fields.get("assetDate") or {}).get("value") or 0, name, master))
         return [(name, master) for _date, name, master in sorted(found)]
+
+    def lookup_main_library(self, names):
+        """{recordName: record} of the main library, without unknown and
+        deleted ones. Raises if anything else could not be read."""
+        found = {}
+        for i in range(0, len(names), self._ASSET_CHUNK_SIZE):
+            data = self._lookup_records(names[i:i + self._ASSET_CHUNK_SIZE])
+            if "records" not in data:
+                raise RuntimeError("Lookup failed: %s" % (data.get("reason") or data.get("error")))
+            for r in data["records"]:
+                error = r.get("serverErrorCode")
+                if error and error != "NOT_FOUND":
+                    raise RuntimeError("Lookup failed: %s %s" % (error, r.get("reason", "")))
+                if not error and not r.get("deleted"):
+                    found[r.get("recordName", "")] = r
+        return found
+
+    NO_ANSWER = "no answer"  # nobody knows what Apple did
+
+    def delete_assets(self, assets):
+        """Move photos of the main library to "Recently Deleted", like deleting
+        them on the phone. assets: {recordName: recordChangeTag}, both from a
+        fresh lookup: Apple refuses a photo that was changed since. Returns
+        {recordName: None, Apple's error code or NO_ANSWER}."""
+        payload = {
+            # Each photo on its own, one that is refused does not stop the others
+            "atomic": False,
+            "desiredKeys": ["isDeleted"],
+            "operations": [{
+                "operationType": "update",
+                "record": {
+                    "recordName": name, "recordType": "CPLAsset", "recordChangeTag": tag,
+                    "fields": {"isDeleted": {"value": 1}},
+                },
+            } for name, tag in assets.items()],
+            "zoneID": self.ZONE_ID,
+        }
+        try:
+            data = self.session.post(
+                "%s/records/modify" % self._service_endpoint, params=self.params,
+                data=json.dumps(payload), headers={"Content-Type": "text/plain"},
+            ).json()
+        except PyiCloudAPIResponseException as e:
+            if e.code != "TRY_AGAIN_LATER":
+                raise
+            return dict.fromkeys(assets, e.code)
+        self._check_cloudkit_adp(data)
+        if "records" not in data:
+            return dict.fromkeys(assets, data.get("serverErrorCode") or self.NO_ANSWER)
+        result = dict.fromkeys(assets, self.NO_ANSWER)
+        for r in data["records"]:
+            if r.get("recordName") in result:
+                done = (r.get("fields", {}).get("isDeleted") or {}).get("value")
+                result[r["recordName"]] = r.get("serverErrorCode") or (None if done else self.NO_ANSWER)
+        return result
+
+    def server_time(self):
+        """Apple's clock, in seconds."""
+        response = self.session.post(
+            "%s/zones/list" % self._service_endpoint, params=self.params,
+            data=json.dumps({}), headers={"Content-Type": "text/plain"})
+        return parsedate_to_datetime(response.headers["Date"]).timestamp()
 
     def get_shared_library_assets(self, pairs):
         """PhotoAsset objects of (asset, master) record names."""

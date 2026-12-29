@@ -20,6 +20,7 @@ import requests
 
 import album_relations
 import config_manager
+import free_icloud
 import fs_mode
 import photo_outcome
 import icloud_client
@@ -1333,6 +1334,8 @@ def _run_sync_locked(account_id):
                 progress.warnings.append("Immich upload not possible: %s" % e)
         photo_space.check(account_id, photos_svc, plan, sync_config, target_dir, SHARED_DIR,
                           progress, keep_local=not uploader or uploader.keep_local)
+        freeing = free_icloud.load_settings(account_id)
+        freeing = free_icloud.Collector(account_id, freeing["rules"]) if freeing["auto"] else None
         for album_name, folder_key, subfolder, _count, _latest in plan:
             if should_stop(account_id):
                 break
@@ -1350,7 +1353,8 @@ def _run_sync_locked(account_id):
                 client=client,
                 meta=album_meta,
                 immich_done=immich_done,
-                listed=completeness.album(album_name, folder_key, _count)
+                listed=completeness.album(album_name, folder_key, _count),
+                freeing=freeing
             )
             if folder_key == "albums":
                 album_relations.forget_gone(account_id, albums.get(album_name))
@@ -1367,6 +1371,12 @@ def _run_sync_locked(account_id):
             if _unplanned_albums(photos_svc, sync_config, plan):
                 progress.sidecars.incomplete = True
             progress.sidecars.write(progress)
+        if freeing and not should_stop(account_id) and not progress.error:
+            progress.current_album = free_icloud.PROGRESS
+            progress.save()
+            warning = free_icloud.after_sync(account_id, photos_svc, target_dir, freeing, _stopped)
+            if warning:
+                progress.warnings = (progress.warnings or []) + [warning]
 
         if should_stop(account_id):
             progress.status = "stopped"
@@ -1786,7 +1796,7 @@ def _trigger_immich_scan(account_id, progress):
         LOGGER.exception("Could not save Immich state")
 
 
-def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, progress, folder_key, subfolder, client=None, meta=None, immich_done=None, listed=None):
+def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, progress, folder_key, subfolder, client=None, meta=None, immich_done=None, listed=None, freeing=None):
     """Sync a single album.
 
     meta: if a dict, filled with {record_id: (is_favorite, location)} of
@@ -1794,6 +1804,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
     immich_done: {record_id: iCloud checksum} of photos already in Immich
     when the local copy is deleted after upload — they need no download.
     listed: photo_check album that notes every photo seen or blocked.
+    freeing: free_icloud.Collector that notes every photo of the personal library.
     """
 
     def _in_immich(record_id, checksum):
@@ -2081,6 +2092,8 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
 
             if sidecars is not None:
                 sidecars.add(photo)
+            if freeing is not None and folder_key == "photostream":
+                freeing.add(photo)
             if photo.id in seen_record_ids:
                 LOGGER.debug("Skipped (pagination duplicate): %s in %s", photo.filename, title)
                 if folder_key == "shared_albums":
