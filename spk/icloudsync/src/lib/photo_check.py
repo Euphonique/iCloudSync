@@ -43,16 +43,21 @@ class _Album:
         self.name, self.folder_key, self.count = name, folder_key, count or 0
         self.listed = {}      # record_id -> filename
         self.blocked = set()  # name taken by a file the sync did not create
+        self.expunged = set()  # deleted for good, but still in Apple's list
 
     def add(self, photo):
         self.listed[photo.id] = photo.filename
+
+    def add_expunged(self, photo):
+        """Nothing that could be missing, but Apple did list it."""
+        self.expunged.add(photo.id)
 
     @property
     def short(self):
         """True if Apple's list was clearly shorter than its count."""
         shared = self.folder_key.startswith("shared_library")
         allowed = max(TOLERANCE_MIN, self.count * (TOLERANCE_SHARED if shared else TOLERANCE))
-        return self.count - len(self.listed) > allowed
+        return self.count - len(self.listed) - len(self.expunged) > allowed
 
     @property
     def label(self):
