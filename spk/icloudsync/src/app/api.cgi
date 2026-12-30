@@ -448,7 +448,8 @@ def _build_diagnostics(sanitize, own):
             sc = config_manager.get_sync_config(acc_id)
             lines.append("  target_dir: %s" % sanitize(
                 sc.get("target_dir", "")))
-            lines.append("  sync_interval: %s" % sc.get("sync_interval", ""))
+            lines.append("  sync_interval_hours: %s" % sc.get(
+                "sync_interval_hours", ""))
             ps = sc.get("photostream", {})
             lines.append("  photostream.enabled: %s" % ps.get("enabled", ""))
             lines.append("  photostream.folder_structure: %s" % ps.get(
@@ -464,11 +465,9 @@ def _build_diagnostics(sanitize, own):
                     "enabled", ""))
             lines.append("  parallel_downloads: %s" % sc.get(
                 "parallel_downloads", ""))
-            lines.append("  file_format: %s" % sc.get("file_format", ""))
-            lines.append("  filename_format: %s" % sc.get(
-                "filename_format", ""))
-            lines.append("  conflict_resolution: %s" % sc.get(
-                "conflict_resolution", ""))
+            lines.append("  formats: %s" % sc.get("formats", ""))
+            lines.append("  filenames: %s" % sc.get("filenames", ""))
+            lines.append("  conflict: %s" % sc.get("conflict", ""))
         except Exception as e:
             lines.append("  error reading: %s" % e)
         lines.append("")
