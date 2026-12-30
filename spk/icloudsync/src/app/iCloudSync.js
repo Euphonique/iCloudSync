@@ -1198,10 +1198,11 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
 
         var statusCard;
         if (accountData.status === "authenticated") {
+            // Not known yet whether this account is syncing
             statusCard = this._statusHtml(
-                "ics-icon-ok",
-                SYNO.SDS.iCloudSync._T("overview:status_uptodate"),
-                SYNO.SDS.iCloudSync._T("overview:status_connected"),
+                "ics-icon-idle",
+                SYNO.SDS.iCloudSync._T("common:loading"),
+                "",
                 "ics-sync-now-btn", SYNO.SDS.iCloudSync._T("overview:btn_sync_now"), "ics-btn-blue"
             );
         } else if (accountData.status === "pending_2fa") {
@@ -1227,7 +1228,7 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
             );
         }
 
-        var cs = this._cachedStats || {};
+        var cs = (this._cachedStats || {})[accountData.id] || {};
         var html = '<div style="padding: 20px;">' +
             statusCard +
             // Connection info card
@@ -1245,6 +1246,7 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
             '</div>' +
             '</div>';
 
+        this._statusKnown = false;
         this.body.update(html);
 
         // Attach native click handlers directly on the rendered links.
@@ -1254,6 +1256,7 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
             if (!bodyEl) return;
             var syncEl = bodyEl.querySelector("#ics-sync-now-btn");
             if (syncEl) {
+                if (!self._statusKnown) syncEl.style.display = "none";
                 syncEl.onclick = function (ev) {
                     ev.preventDefault();
                     self._startSync();
@@ -1285,7 +1288,14 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                 action: "status",
                 account_id: accountData.id
             }, function (success, data) {
-                if (!success || !data) return;
+                // A late reply for an account no longer shown
+                if (!self.currentAccountData || self.currentAccountData.id !== accountData.id) return;
+                self._statusKnown = true;
+                if (!success || !data) {
+                    self._setIdleState(SYNO.SDS.iCloudSync._T("overview:status_uptodate"),
+                        SYNO.SDS.iCloudSync._T("overview:status_connected"));
+                    return;
+                }
                 var syncing0 = (data.status === "syncing" || data.status === "starting");
                 // Push initial syncing state to settings + albums so their
                 // banners reflect reality immediately, before the poll loop
@@ -1305,8 +1315,11 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                 // If a sync is already running (started by the scheduler or a
                 // previous UI session), switch into the syncing view and poll.
                 if (syncing0) {
+                    self._setSyncingState(SYNO.SDS.iCloudSync._T("overview:status_syncing"), "");
                     self._pollSyncStatus(accountData.id);
                 } else {
+                    self._setIdleState(SYNO.SDS.iCloudSync._T("overview:status_uptodate"),
+                        SYNO.SDS.iCloudSync._T("overview:status_connected"));
                     if (pendingSyncError && data.status === "error") {
                         self._showSyncError(pendingSyncError);
                     }
@@ -1550,7 +1563,8 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
         var lastSyncText = this._formatDate(data.finished_at || m.last_sync);
         var checkText = SYNO.SDS.iCloudSync.intervalText(data.sync_interval_hours);
 
-        this._cachedStats = {
+        this._cachedStats = this._cachedStats || {};
+        this._cachedStats[this.currentAccountData.id] = {
             syncedText: syncedText,
             sizeText: sizeText,
             lastSyncText: lastSyncText,
@@ -1611,6 +1625,7 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
             account_id: accountId
         }, function (success, data) {
             if (!success || !data) return;
+            if (!self.currentAccountData || self.currentAccountData.id !== accountId) return;
             self._updateStatsFromData(data);
         });
     },
@@ -1692,7 +1707,8 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
             // Otherwise switching to account B while account A syncs
             // would lock B's UI.
             var isCurrentAccount = self.currentAccountData && self.currentAccountData.id === accountId;
-            if (isCurrentAccount && self.appWin && self.appWin.detailPanel) {
+            if (!isCurrentAccount) return;
+            if (self.appWin && self.appWin.detailPanel) {
                 var dp = self.appWin.detailPanel;
                 if (dp.settingsTab && dp.settingsTab.setSyncRunning) {
                     dp.settingsTab.setSyncRunning(syncing);
