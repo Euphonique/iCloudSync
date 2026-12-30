@@ -1177,8 +1177,8 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
     _formatSize: function (size) {
         if (!size || size <= 0) return "—";
         if (size < 1024 * 1024) return Math.round(size / 1024) + " KB";
-        if (size < 1024 * 1024 * 1024) return (size / (1024 * 1024)).toFixed(1) + " MB";
-        return (size / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+        if (size < 1024 * 1024 * 1024) return (size / (1024 * 1024)).toLocaleString(undefined, {minimumFractionDigits: 1, maximumFractionDigits: 1}) + " MB";
+        return (size / (1024 * 1024 * 1024)).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) + " GB";
     },
 
     _formatDate: function (ts) {
@@ -1350,8 +1350,9 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
         } else if (data.status === "done") {
             bad = (data.missing || 0) + (data.empty || 0) + (data.size || 0) > 0;
             text = this._formatDate(data.finished_at) + ": " + (bad
-                ? T("overview:file_check_problems", [data.checked, data.missing, data.empty, data.size])
-                : T("overview:file_check_ok", [data.checked]));
+                ? T("overview:file_check_problems", [data.checked.toLocaleString(), data.missing.toLocaleString(),
+                    data.empty.toLocaleString(), data.size.toLocaleString()])
+                : T("overview:file_check_ok", [data.checked.toLocaleString()]));
         }
         el.update((text ? '<span' + (bad ? ' style="color:#b8860b;"' : '') + '>' + enc(text) + '</span> — ' : '') +
             '<a href="#" id="ics-file-check-link" style="color:#057feb;text-decoration:underline;">' +
@@ -3077,7 +3078,7 @@ Ext.define("SYNO.SDS.iCloudSync.AlbumGrid", {
             imgEl.src = url ? proxyBase + encodeURIComponent(url) : "";
             var dims = (p.width && p.height) ? p.width + "\u00d7" + p.height : "";
             var sizeKB = p.size ? Math.round(p.size / 1024) : 0;
-            var sizeTxt = sizeKB > 1024 ? (sizeKB / 1024).toFixed(1) + " MB" : sizeKB + " KB";
+            var sizeTxt = sizeKB > 1024 ? (sizeKB / 1024).toLocaleString(undefined, {minimumFractionDigits: 1, maximumFractionDigits: 1}) + " MB" : sizeKB + " KB";
             captionEl.innerHTML = Ext.util.Format.htmlEncode(p.filename || "") +
                 (dims ? '  \u2014  ' + dims : '') +
                 (sizeKB ? '  \u2014  ' + sizeTxt : '');
@@ -4480,8 +4481,8 @@ SYNO.SDS.iCloudSync.Drive = {
     fmtSize: function (b) {
         if (!b) return "0 KB";
         if (b < 1048576) return Math.max(1, Math.round(b / 1024)) + " KB";
-        if (b < 1073741824) return (b / 1048576).toFixed(1) + " MB";
-        return (b / 1073741824).toFixed(2) + " GB";
+        if (b < 1073741824) return (b / 1048576).toLocaleString(undefined, {minimumFractionDigits: 1, maximumFractionDigits: 1}) + " MB";
+        return (b / 1073741824).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) + " GB";
     },
 
     // File Station's own type icons (16 px), misc.png for unknown types
