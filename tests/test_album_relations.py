@@ -30,6 +30,7 @@ class Library:
         s.break_at = s.break_lookup = None
         s.expired = set()
         s.hidden, s.trash = set(), set()
+        s.both = set()  # photos of the Shared Library the main library counts and lists too
         s.uncounted = 0  # Apple counts that many more than it lists
         s.moved, s.lost = set(), set()  # records of the main library that are not listed: empty ones, photos
         for photos in (primary, shared):
@@ -93,7 +94,8 @@ class Library:
         return {"records": [r for n in got for r in s.records(n)]}
 
     def of(s, album):
-        return [n for n, names in sorted(s.primary.items()) if album in names]
+        return [n for n, names in sorted(s.primary.items()) if album in names] + [
+            n for n in sorted(s.both) if album in s.shared[n]]
 
 
 class LibrarySvc(ps.PhotosService):
@@ -298,6 +300,40 @@ class SharedPhotosTest(unittest.TestCase):
         lib.changes = 0
         album = ha._find_album(b.id, LibrarySvc(lib), "A")
         s.assertEqual((album.photo_count, len(album.photos(limit=2)), lib.changes), (3, 2, 0))
+
+    def test_shared_photos_apple_counts_too(s):
+        """Listed by both libraries, or only counted: neither counts twice."""
+        for own, both, uncounted in ((26, 48, 0), (0, 0, 16), (0, 16, 0), (3, 2, 4)):
+            shared = both + uncounted
+            lib = Library({n: ["A"] for n in range(own)}, {n: ["A"] for n in range(100, 100 + shared)})
+            lib.both, lib.uncounted = set(range(100, 100 + both)), uncounted
+            b = s.box(lib, "A")
+            p = b.run()
+            s.assertEqual((p.total_photos, len(files(b)), p.warnings), (own + shared,) * 2 + ([],))
+            svc = LibrarySvc(lib)
+            seen, at = [], 0
+            with mock.patch.object(ha, "_get_authenticated_client", lambda p: (
+                    types.SimpleNamespace(api=types.SimpleNamespace(photos=svc)), None)):
+                while True:
+                    params = dict(action="photos", account_id=b.id, album="A", limit="10", offset=str(at))
+                    d = ha.handle(types.SimpleNamespace(getvalue=lambda k, x="": params.get(k, x)))["data"]
+                    s.assertEqual((d["total"], d["end"], d["repeats"]), (own + shared, own + 2 * shared, True))
+                    if not d["photos"]:
+                        break
+                    seen += [x["id"] for x in d["photos"]]
+                    at += d["count"]
+            s.assertEqual((len(seen), len(set(seen))), (own + shared + both, own + shared))
+
+    def test_count_without_all_relations(s):
+        """Not read completely: they say nothing about the number of photos."""
+        album = LibrarySvc(Library({1: ["A"]}, {2: ["A"]})).albums["A"]
+        state = {"complete": False, "albums": {"A": ["a2"]}, "shared": {"A": {"found": [["a2", "r2"]]}}}
+        ar._apply(state, album)
+        s.assertEqual(album.photo_count, 2)
+        state["complete"] = True  # and never below Apple's count
+        album._photo_count = 5
+        ar._apply(state, album)
+        s.assertEqual((album.photo_count, album.positions, album.primary_count), (5, 6, 5))
 
 
 if __name__ == "__main__":

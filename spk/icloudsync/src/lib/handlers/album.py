@@ -455,6 +455,10 @@ def _list_photos(params):
                 "direction": direction,
                 "count": len(photo_list),
                 "total": album.photo_count or 0,
+                # Where the list ends. More than total if photos of the Shared
+                # Library are in it twice, see PhotoAlbum.positions
+                "end": getattr(album, "positions", None) or album.photo_count or 0,
+                "repeats": bool(getattr(album, "shared_assets", None)),
             }
         }
 
