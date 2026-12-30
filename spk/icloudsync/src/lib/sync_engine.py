@@ -26,6 +26,7 @@ import photo_outcome
 import icloud_client
 import path_guard
 import photo_check
+import space_saver
 import sync_manifest
 import xmp_sidecar
 import heic_converter
@@ -1374,6 +1375,13 @@ def _run_sync_locked(account_id):
             if _unplanned_albums(photos_svc, sync_config, plan):
                 progress.sidecars.incomplete = True
             progress.sidecars.write(progress)
+        if sync_config.get("save_space") and not should_stop(account_id) and not progress.error:
+            progress.current_album = space_saver.PROGRESS
+            progress.save()
+            try:
+                space_saver.after_sync(account_id, target_dir, _stopped)
+            except Exception:  # never a failed sync
+                LOGGER.exception("The files could not share their space")
 
         if should_stop(account_id):
             progress.status = "stopped"

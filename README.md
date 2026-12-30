@@ -16,6 +16,7 @@ Built with the [SynoCommunity/spksrc](https://github.com/SynoCommunity/spksrc) c
 - **iCloud Photostream, Albums & Shared Libraries** — incremental sync with deduplication via hardlinks
 - **Shared Albums** — classic ones and those with original files, own and joined — see [Shared Albums](#shared-albums)
 - **Immich integration** — upload photos straight into your Immich server (albums, favorites, Live Photos and locations included), or let Immich rescan an external library after each sync — see [Immich](#immich)
+- **Save space** — optionally, files that several accounts have in common (a Shared Library, for example) share their space on the volume after every sync; Btrfs only, no file is replaced
 - **Multi-account** — several Apple IDs side by side, each with its own settings
 - **Parallel downloads** — 1/2/4/6/8 configurable per account
 - **Time window** — optionally scheduled photo syncs only at certain hours, for example at night. A sync that is not finished then goes on in the next window; one started by hand runs at any time; iCloud Drive is not affected

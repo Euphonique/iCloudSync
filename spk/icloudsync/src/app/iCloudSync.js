@@ -1638,7 +1638,8 @@ Ext.define("SYNO.SDS.iCloudSync.OverviewTab", {
                     } else {
                         progressText = SYNO.SDS.iCloudSync._T("overview:progress_files", [pct, processed, data.total_photos]);
                     }
-                    if (data.current_album) progressText += " (" + data.current_album + ")";
+                    if (data.current_album) progressText += " (" + (data.current_album === "@save_space"
+                        ? SYNO.SDS.iCloudSync._T("settings:progress_save_space") : data.current_album) + ")";
                     statusMsg = progressText;
                 }
                 // Downloading pauses while an album's files go to Immich
@@ -3348,7 +3349,9 @@ Ext.define("SYNO.SDS.iCloudSync.SyncSettings", {
                     { xtype: "syno_numberfield", fieldLabel: SYNO.SDS.iCloudSync._T("settings:label_jpg_quality"), name: "jpg_quality",
                       minValue: 10, maxValue: 100, value: 85, width: 80, hidden: true },
                     { xtype: "syno_checkbox", fieldLabel: " ", labelSeparator: "", name: "format_folders",
-                      boxLabel: SYNO.SDS.iCloudSync._T("settings:checkbox_format_folders") }
+                      boxLabel: SYNO.SDS.iCloudSync._T("settings:checkbox_format_folders") },
+                    { xtype: "syno_checkbox", fieldLabel: " ", labelSeparator: "", name: "save_space",
+                      boxLabel: SYNO.SDS.iCloudSync._T("settings:checkbox_save_space") }
                 ]}
             ] : [
                 this.syncBlockedBanner,
@@ -3473,6 +3476,9 @@ Ext.define("SYNO.SDS.iCloudSync.SyncSettings", {
             var f = self._field(n);
             if (f) f.setDisabled(lock);
         });
+        // The file system of the target folder cannot do it
+        var space = this._field("save_space");
+        if (space) space.setDisabled(!!(this._noSaveSpace || this._syncRunning));
     },
 
     _openFolderChooser: function () {
@@ -3572,6 +3578,11 @@ Ext.define("SYNO.SDS.iCloudSync.SyncSettings", {
                 f("jpg_quality").setVisible((data.formats || "original") !== "original");
             }
             if (f("format_folders")) f("format_folders").setValue(!!data.format_folders);
+            if (f("save_space")) {
+                f("save_space").setValue(!!data.save_space);
+                self._noSaveSpace = !data.can_save_space && !data.save_space;
+                self._lockFormatFields();
+            }
             if (f("live_photos")) f("live_photos").setValue(!!data.live_photos);
             if (f("raw_pairs")) f("raw_pairs").setValue(!!data.raw_pairs);
             if (f("edited_photos")) f("edited_photos").setValue(!!data.edited_photos);
@@ -3596,7 +3607,8 @@ Ext.define("SYNO.SDS.iCloudSync.SyncSettings", {
                 conflict: f("conflict").getValue(),
                 formats: f("formats").getValue(),
                 jpg_quality: parseInt(f("jpg_quality").getValue(), 10) || 85,
-                format_folders: f("format_folders").getValue()
+                format_folders: f("format_folders").getValue(),
+                save_space: f("save_space").getValue()
             };
         }
         // 0 means manual only, so no "|| 6" fallback here

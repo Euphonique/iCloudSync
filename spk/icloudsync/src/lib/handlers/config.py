@@ -72,6 +72,9 @@ def _get_config(params):
     except (FileNotFoundError, json.JSONDecodeError, KeyError):
         config["has_shared_library"] = False
 
+    import space_saver
+    config["can_save_space"] = space_saver.supported(config.get("target_dir") or "")
+
     return {"success": True, "data": config}
 
 

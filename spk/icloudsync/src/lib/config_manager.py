@@ -443,6 +443,7 @@ def get_sync_config(account_id):
         "live_photos": False,  # also save Live Photo videos as <name>.MOV
         "raw_pairs": False,  # also save the second file of RAW+JPEG pairs
         "edited_photos": False,  # also save edited versions as <name>_edited.JPG/.MOV
+        "save_space": False,  # same files share their space after a sync, see space_saver
         "parallel_downloads": 4,  # 1, 2, 4, 8
         "sync_interval_hours": 6,
         # scheduled syncs only from this hour to that one, see time_window
