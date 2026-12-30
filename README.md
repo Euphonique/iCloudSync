@@ -7,6 +7,9 @@ Runs as a proper DSM app with its own tile, settings UI, scheduler daemon, and D
 
 Built with the [SynoCommunity/spksrc](https://github.com/SynoCommunity/spksrc) cross-compilation framework.
 
+If you're using a UGREEN NAS, take a look at the fork from Netzwerkfreunde:
+[https://github.com/Netzwerkfreunde/iCloudSync](https://github.com/Netzwerkfreunde/iCloudSync)
+
 <img width="1930" height="1006" alt="preview" src="https://github.com/user-attachments/assets/902c71a5-9366-49f4-99bb-5a91477d3e9d" />
 
 ## Features
