@@ -2124,7 +2124,9 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
             if sidecars is not None:
                 sidecars.add(photo)
             if photo.id in seen_record_ids:
-                LOGGER.debug("Skipped (pagination duplicate): %s in %s", photo.filename, title)
+                # The same original: also a photo duplicated in Photos, which keeps it (#49)
+                LOGGER.debug("Skipped (pagination duplicate): %s in %s (asset %s, original %s)", photo.filename, title,
+                             (photo._asset or {}).get("recordName"), photo.id)
                 if folder_key == "shared_albums":
                     progress.skipped_photos += 1  # posted twice: one file, but counted by Apple
                 continue
