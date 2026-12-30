@@ -32,7 +32,8 @@ def handle(params):
 def _public(settings):
     email = dict(settings["email"])
     email["has_password"] = bool(email.pop("password_enc", ""))
-    return {"email": email, "webhook": dict(settings["webhook"])}
+    return {"email": email, "webhook": dict(settings["webhook"]),
+            "stale": dict(settings["stale"])}
 
 
 def _get(params):
@@ -54,6 +55,15 @@ def _parse(params):
     email = current["email"]
     webhook = current["webhook"]
     saved_host = email.get("host")
+    stale = current["stale"]
+    if "stale" in data:
+        for key in ("hours", "drive_hours"):
+            try:
+                stale[key] = int((data["stale"] or {}).get(key, stale[key]))
+            except (TypeError, ValueError, AttributeError):
+                return None, None, "Invalid number of hours"
+            if not 0 <= stale[key] <= 720:
+                return None, None, "Invalid number of hours"
 
     email["enabled"] = bool(email_in.get("enabled"))
     email["host"] = str(email_in.get("host", "")).strip()
@@ -90,7 +100,7 @@ def _parse(params):
     if webhook["enabled"] and not webhook["url"].startswith(("http://", "https://")):
         return None, None, "Webhook URL must start with http:// or https://"
 
-    return {"email": email, "webhook": webhook}, new_password, None
+    return {"email": email, "webhook": webhook, "stale": stale}, new_password, None
 
 
 def _set(params):

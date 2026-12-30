@@ -3843,6 +3843,14 @@ Ext.define("SYNO.SDS.iCloudSync.NotificationSettings", {
                             handler: function () { self.sendTest("webhook", this); }
                         })
                     ]}
+                ]},
+                { xtype: "syno_fieldset", title: T("notify:section_stale"), defaults: { anchor: "100%" }, items: [
+                    { xtype: "syno_numberfield", fieldLabel: T("notify:label_stale_hours"), name: "stale_hours",
+                      minValue: 0, maxValue: 720, allowDecimals: false, value: 48 },
+                    { xtype: "syno_numberfield", fieldLabel: T("notify:label_stale_drive_hours"), name: "stale_drive_hours",
+                      minValue: 0, maxValue: 720, allowDecimals: false, value: 24 },
+                    { xtype: "displayfield", hideLabel: true,
+                      value: '<div style="font-size: 11px; color: #888; margin: 2px 0 0 145px;">' + T("notify:help_stale") + '</div>' }
                 ]}
             ],
             fbar: embedded ? undefined : { items: [this.saveBtn] }
@@ -3896,6 +3904,8 @@ Ext.define("SYNO.SDS.iCloudSync.NotificationSettings", {
         f("webhook_enabled").setValue(!!webhook.enabled);
         f("webhook_format").setValue(webhook.format || "json");
         f("webhook_url").setValue(webhook.url || "");
+        f("stale_hours").setValue(data.stale ? data.stale.hours : 48);
+        f("stale_drive_hours").setValue(data.stale ? data.stale.drive_hours : 24);
     },
 
     _collect: function () {
@@ -3915,6 +3925,10 @@ Ext.define("SYNO.SDS.iCloudSync.NotificationSettings", {
                 enabled: f("webhook_enabled").getValue(),
                 format: f("webhook_format").getValue(),
                 url: f("webhook_url").getValue()
+            },
+            stale: {
+                hours: parseInt(f("stale_hours").getValue(), 10),
+                drive_hours: parseInt(f("stale_drive_hours").getValue(), 10)
             }
         };
     },

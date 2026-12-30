@@ -70,6 +70,11 @@ DEFAULT_SETTINGS = {
         "url": "",
         "format": "json",
     },
+    # Hours without a successful sync before the user is told, 0 = off
+    "stale": {
+        "hours": 48,        # Photos
+        "drive_hours": 24,  # iCloud Drive
+    },
 }
 
 
@@ -108,6 +113,20 @@ def _admin(user):
 
 def _owner(account_id):
     return (config_manager.get_account(account_id) or {}).get("owner") or ""
+
+
+def has_external(user):
+    """True if email or webhook notifications are switched on."""
+    settings = load_settings(user)
+    return bool(settings["email"]["enabled"] or settings["webhook"]["enabled"])
+
+
+def stale_hours(user, kind="photo"):
+    key = "drive_hours" if kind == "drive" else "hours"
+    try:
+        return max(0, int(load_settings(user)["stale"][key]))
+    except (KeyError, TypeError, ValueError):
+        return DEFAULT_SETTINGS["stale"][key]
 
 
 def smtp_password(email_cfg):

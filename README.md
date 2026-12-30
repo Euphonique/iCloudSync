@@ -91,6 +91,62 @@ The file list in the **Folders** tab shows every file with its sync state. Right
 - **Rename** and **Delete in iCloud** (to *Recently Deleted*)
 - **Show in target folder** — opens the synced copy in File Station
 
+## Monitoring the app
+
+The overdue sync alert runs inside the app's scheduler, so it cannot tell you when the scheduler itself has stopped. A DSM task can:
+
+1. Set up email under **Control Panel > Notification > Email** and send a test mail.
+2. Go to **Control Panel > Task Scheduler > Create > Scheduled Task > User-defined script**. Name it `Check iCloud Sync` and pick an administrator account as the user.
+3. **Schedule:** daily, repeating every hour.
+4. **Task Settings:** tick **Send run details by email**, enter your address, tick **only when the script terminates abnormally**, and paste:
+
+   ```sh
+   #!/bin/sh
+   # Purpose : Report the state of the iCloud Sync scheduler (exit 1 if stopped)
+   PKG=/var/packages/iCloudSync
+   PROC=$(ps -ef | grep '[/]iCloudSync/target/bin/scheduler.py' | head -n 1)
+   VER=$(grep '^version=' "$PKG/INFO" 2>/dev/null | cut -d'"' -f2)
+
+   # File's modified time as dd/mm/yyyy HH:MM
+   file_time() {
+       stat -c %y "$1" 2>/dev/null | sed 's|^\(....\)-\(..\)-\(..\) \(..:..\).*|\3/\2/\1 \4|'
+   }
+
+   echo "Host      : $(hostname)"
+   echo "Checked   : $(date '+%d/%m/%Y %H:%M %Z')"
+   echo "Package   : iCloud Sync ${VER:-unknown}"
+
+   if [ -n "$PROC" ]; then
+       PID=$(echo "$PROC" | awk '{print $2}')
+       # The package writes its PID file when it starts the scheduler
+       SINCE=$(file_time "$PKG/var/scheduler.pid")
+       [ -n "$SINCE" ] || SINCE=$(echo "$PROC" | awk '{print $5}')
+       echo "Scheduler : RUNNING (PID $PID, started $SINCE)"
+       STATUS=0
+   else
+       echo "Scheduler : NOT RUNNING - start iCloud Sync in Package Center"
+       STATUS=1
+   fi
+
+   echo
+   echo "Last photo sync run ended (success or not):"
+   FOUND=0
+   for f in "$PKG"/var/accounts/*/.last_scheduled_run; do
+       [ -f "$f" ] || continue
+       FOUND=1
+       echo "  $(basename "$(dirname "$f")") : $(file_time "$f")"
+   done
+   [ "$FOUND" -eq 1 ] || echo "  not readable or none yet (needs root)"
+
+   echo
+   echo "Volume 1  : $(df -h /volume1 2>/dev/null | awk 'NR==2 {print $4 " free, " $5 " used"}')"
+   exit $STATUS
+   ```
+
+5. Save, then **Run** it once: it should report `RUNNING`. Stop the package in Package Center, run it again to get the mail, and start the package again.
+
+While the scheduler is down you get one mail per run. A scheduler that is running but stuck is not detected by this task.
+
 ## Moving from iCloud Photo Sync
 
 iCloud Sync is a separate package, so it does not arrive as an update of iCloud Photo Sync. Install it next to the old app and stop iCloud Photo Sync in Package Center (the takeover waits until it is stopped). As long as iCloud Sync has no account yet, the account page offers **Take over from iCloud Photo Sync**. It takes over your accounts and photo settings, the album selection, the sync state (nothing is downloaded again), the Immich settings and the notification settings.
