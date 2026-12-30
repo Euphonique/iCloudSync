@@ -275,6 +275,7 @@ If someone deletes a Shared Album, the files on the NAS stay and the sync shows 
 - All API endpoints require a logged-in DSM user: every request is verified against DSM's `authenticate.cgi`, including the SynoToken when DSM's CSRF protection is enabled
 - Immich API keys and SMTP passwords are stored encrypted, never sent back to the browser, and only ever sent to the server they were entered for
 - No telemetry, no analytics, no phone-home
+- **Log bundles keep names:** the downloaded bundle hides Apple IDs, account IDs and sign-in secrets, but album names, file names and folder paths stay in it. Check it before attaching it to a public issue.
 
 
 ## License
