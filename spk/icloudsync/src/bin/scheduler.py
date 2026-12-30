@@ -303,7 +303,10 @@ def _tick():
         # Before the "already running" check: a hanging run must alert too
         try:
             if _first_sync_done(account_id):
-                overdue.check(account_id, "photo", _interval_seconds(account_id))
+                interval = _interval_seconds(account_id)
+                if interval and time_window.limits(config_manager.get_sync_config(account_id)):
+                    interval = max(interval, 24 * 3600)  # the next window can be a day away
+                overdue.check(account_id, "photo", interval)
         except Exception:
             LOGGER.exception("Overdue check failed for %s", account_id)
         with _running_lock:

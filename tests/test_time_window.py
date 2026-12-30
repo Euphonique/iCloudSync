@@ -29,7 +29,11 @@ class WindowTest(unittest.TestCase):
                        {"enabled": True, "from": "x"}, {"enabled": True, "from": 25, "to": 3}):
             config = {"time_window": window}
             s.assertTrue(tw.is_open(config, at(3, 12)))
+            s.assertFalse(tw.limits(config))
             s.assertEqual(tw.next_run(config, 1000, 50, at(3, 12)), 1050)
+
+    def test_limits(s):
+        s.assertTrue(tw.limits(NIGHT) and tw.limits(DAY))
 
     def test_first_run_when_it_opens(s):
         """Also if the interval is not over, see the module."""

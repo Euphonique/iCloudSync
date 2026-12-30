@@ -46,6 +46,11 @@ def _opens(start, now):
     return day.timestamp()
 
 
+def limits(config):
+    """True if scheduled syncs only run in a window."""
+    return _hours(config) is not None
+
+
 def is_open(config, now):
     """May a scheduled sync run at this time? Always without a window."""
     hours = _hours(config)
