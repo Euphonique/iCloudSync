@@ -141,9 +141,12 @@ class PhotoAlbum:
         self.zone_id = zone_id
         self.parent_folder = parent_folder
         # Personal album: [(asset, master)] record names of its photos in the
-        # Shared Library, which Apple's album query leaves out. Set from
-        # outside (see album_relations.py). They come first in photos().
+        # Shared Library. Apple's album query can leave them out, but does not
+        # always: then photos() returns them twice. Set from outside (see
+        # album_relations.py). They come first in photos().
         self.shared_assets = []
+        # Number of photos the album has at most, None if unknown. Set too.
+        self.most = None
         self._shared_ids = set()  # those handed out, by the id of their record
         self.shared_gone = set()  # assets of them that turned out to be deleted or hidden
 
@@ -185,6 +188,21 @@ class PhotoAlbum:
 
     @property
     def photo_count(self):
+        """Number of photos. Apple's count contains those of the Shared Library
+        in some albums and not in others, so both together can be too many."""
+        count = self.positions
+        if self.shared_assets and self.most is not None:
+            count = max(self.primary_count, min(count, self.most))
+        return count
+
+    @property
+    def positions(self):
+        """Length of the list photos() goes through, with photos in it twice."""
+        return self.primary_count + len(self.shared_assets)
+
+    @property
+    def primary_count(self):
+        """Apple's count."""
         if self._photo_count is None:
             if self.album_type == "folder":
                 self._photo_count = 0
@@ -192,12 +210,7 @@ class PhotoAlbum:
                 self._photo_count = self.service._get_shared_album_count(self)
             else:
                 self._photo_count = self.service._get_album_count(self.obj_type, zone_id=self.zone_id)
-        return self._photo_count + len(self.shared_assets)
-
-    @property
-    def primary_count(self):
-        """Apple's count, without the photos of the Shared Library."""
-        return self.photo_count - len(self.shared_assets)
+        return self._photo_count
 
     def photos(self, limit=200, offset=0, direction="ASCENDING"):
         """Fetch photos in this album."""

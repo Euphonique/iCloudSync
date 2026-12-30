@@ -3,8 +3,8 @@ Album Relations — photos of the Shared Library in personal albums.
 
 A personal album can contain photos of the Shared Library. Which ones is only
 stored in the main library ("CPLContainerRelation" records), while the photos
-are in the zone of the Shared Library. Apple's album query and count do not
-look there and silently leave these photos out.
+are in the zone of the Shared Library. Apple's album query and count
+silently leave these photos out in some albums, in others they contain them.
 
 The relations cannot be queried by album, but Apple hands out all changes of a
 zone since a sync token. So they are read once completely, which can take an
@@ -163,6 +163,13 @@ def _pairs(state, album):
     return [tuple(p) for p in state.get("shared", {}).get(album.record_name, {}).get("found", [])]
 
 
+def _apply(state, album):
+    """Give the album its photos of the Shared Library. Every photo of an album
+    has a relation, so it cannot have more photos than relations."""
+    album.shared_assets = _pairs(state, album)
+    album.most = len(state["albums"].get(album.record_name, [])) if state.get("complete") else None
+
+
 def forget_gone(account_id, album):
     """After the album was synced: do not count photos any more that turned out
     to be deleted. Returns their number."""
@@ -211,7 +218,7 @@ def prepare(account_id, photos_svc, albums, stopped=lambda: False, on_first=lamb
             failed.append(album.record_name)
             continue
         state["shared"][album.record_name] = entry
-        album.shared_assets = _pairs(state, album)
+        _apply(state, album)
         if album.shared_assets:
             LOGGER.info("Album %r: %d photo(s) of the Shared Library", album.name, len(album.shared_assets))
     _save(account_id, state)
@@ -221,4 +228,4 @@ def prepare(account_id, photos_svc, albums, stopped=lambda: False, on_first=lamb
 def apply_known(account_id, album):
     """For the Albums tab: what the last sync found, without reading anything."""
     if album is not None and album.album_type == "user" and not album.zone_id:
-        album.shared_assets = _pairs(_load(account_id), album)
+        _apply(_load(account_id), album)
