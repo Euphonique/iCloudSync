@@ -56,6 +56,7 @@ try:
     import notifier
     import photo_outcome
     import sync_engine
+    import time_window
     import drive_engine
 except Exception as _e:
     _record_startup_failure(_e)
@@ -123,11 +124,14 @@ def _due(account_id, interval):
     path = _last_run_path(account_id)
     interval = photo_outcome.retry_after(account_id, interval)
     try:
-        return (time.time() - os.path.getmtime(path)) >= interval
+        last = os.path.getmtime(path)
     except OSError:
         # Flag is set but timestamp is missing (e.g. file wiped manually).
         # Treat as due so the scheduler resumes instead of stalling forever.
-        return True
+        last = 0
+    now = time.time()
+    config = config_manager.get_sync_config(account_id)
+    return time_window.is_open(config, now) and time_window.next_run(config, last, interval, now) <= now
 
 
 def _mark_ran(account_id):
@@ -187,6 +191,16 @@ def _run_account(account_id):
             _running.pop(account_id, None)
 
 
+def _stop_after_window(account_id):
+    """Stop the scheduled sync of this account if its time window is over."""
+    if not time_window.is_open(config_manager.get_sync_config(account_id), time.time()):
+        if account_id not in _window_over:
+            _window_over.add(account_id)
+            LOGGER.info("Time window over, stopping the sync of account %s until the next one", account_id)
+        sync_engine.stop_scheduled(account_id)
+
+
+_window_over = set()  # accounts whose running sync was told to stop
 _drive_running = {}    # account_id -> Thread
 _drive_last_poll = {}  # account_id -> time of the last feed check
 
@@ -271,8 +285,11 @@ def _tick():
         if acc.get("photos_enabled", True) is False:
             continue
         with _running_lock:
-            if account_id in _running:
-                continue
+            running = account_id in _running
+        if running:
+            _stop_after_window(account_id)
+            continue
+        _window_over.discard(account_id)
         if not _due(account_id, _interval_seconds(account_id)):
             continue
         with _running_lock:

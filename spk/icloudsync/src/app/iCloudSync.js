@@ -3280,6 +3280,9 @@ Ext.define("SYNO.SDS.iCloudSync.SyncSettings", {
             }
         });
 
+        var hours = [];
+        for (var h = 0; h < 24; h++) hours.push([h, (h < 10 ? "0" : "") + h + ":00"]);
+
         this.settingsForm = new SYNO.ux.FormPanel({
             border: false,
             autoScroll: isFolder,
@@ -3362,6 +3365,19 @@ Ext.define("SYNO.SDS.iCloudSync.SyncSettings", {
                       displayField: "label", valueField: "val",
                       mode: "local", triggerAction: "all", editable: false,
                       value: 6, anchor: "100%" },
+                    { xtype: "syno_checkbox", fieldLabel: " ", labelSeparator: "", name: "window_enabled",
+                      boxLabel: SYNO.SDS.iCloudSync._T("settings:checkbox_window"),
+                      listeners: { check: function () { self._lockWindowFields(); } } },
+                    { xtype: "syno_combobox", fieldLabel: SYNO.SDS.iCloudSync._T("settings:label_window_from"), name: "window_from",
+                      store: new Ext.data.ArrayStore({ fields: ["val", "label"], data: hours }),
+                      displayField: "label", valueField: "val",
+                      mode: "local", triggerAction: "all", editable: false,
+                      value: 22, anchor: "100%" },
+                    { xtype: "syno_combobox", fieldLabel: SYNO.SDS.iCloudSync._T("settings:label_window_to"), name: "window_to",
+                      store: new Ext.data.ArrayStore({ fields: ["val", "label"], data: hours }),
+                      displayField: "label", valueField: "val",
+                      mode: "local", triggerAction: "all", editable: false,
+                      value: 6, anchor: "100%" },
                     { xtype: "syno_combobox", fieldLabel: SYNO.SDS.iCloudSync._T("settings:label_parallel_downloads"), name: "parallel_downloads",
                       store: new Ext.data.ArrayStore({ fields: ["val", "label"], data: [
                           [1, SYNO.SDS.iCloudSync._T("settings:parallel_1")],
@@ -3423,6 +3439,16 @@ Ext.define("SYNO.SDS.iCloudSync.SyncSettings", {
             });
         }
         this._lockFormatFields();
+        this._lockWindowFields();
+    },
+
+    // The hours only matter with the time window on
+    _lockWindowFields: function () {
+        var on = this._field("window_enabled");
+        if (!on) return;
+        var lock = !on.getValue() || !!this._syncRunning;
+        this._field("window_from").setDisabled(lock);
+        this._field("window_to").setDisabled(lock);
     },
 
     // Upload mode always stores and uploads the original file, so the
@@ -3522,6 +3548,14 @@ Ext.define("SYNO.SDS.iCloudSync.SyncSettings", {
             var f = self._field.bind(self);
             if (f("sync_interval")) f("sync_interval").setValue(data.sync_interval_hours != null ? data.sync_interval_hours : 6);
 
+            if (f("window_enabled")) {
+                var win = data.time_window || {};
+                f("window_enabled").setValue(!!win.enabled);
+                f("window_from").setValue(win.from != null ? win.from : 22);
+                f("window_to").setValue(win.to != null ? win.to : 6);
+                self._lockWindowFields();
+            }
+
             if (data.photostream) {
                 if (f("ps_folder")) f("ps_folder").setValue(data.photostream.folder_structure || "year_month");
             }
@@ -3569,6 +3603,11 @@ Ext.define("SYNO.SDS.iCloudSync.SyncSettings", {
         var interval = parseInt(f("sync_interval").getValue(), 10);
         return {
             sync_interval_hours: isNaN(interval) ? 6 : interval,
+            time_window: {
+                enabled: f("window_enabled").getValue(),
+                from: parseInt(f("window_from").getValue(), 10),
+                to: parseInt(f("window_to").getValue(), 10)
+            },
             xmp_sidecars: f("xmp_sidecars").getValue(),
             parallel_downloads: parseInt(f("parallel_downloads").getValue(), 10) || 4,
             live_photos: f("live_photos").getValue(),
