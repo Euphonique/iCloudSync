@@ -2509,6 +2509,8 @@ Ext.define("SYNO.SDS.iCloudSync.AlbumGrid", {
         this.currentAccountId = accountId;
         this.albumStore.removeAll();
         this._treeData = { libraries: [] };
+        // Drop the previous account's selection until this one has loaded
+        this.syncConfig = {};
         this._refreshGrid();
         this.showProgress();
 
@@ -2517,8 +2519,10 @@ Ext.define("SYNO.SDS.iCloudSync.AlbumGrid", {
             action: "get",
             account_id: accountId
         }, function (success, data) {
-            if (success && data) {
+            if (success && data && accountId === self.currentAccountId) {
                 self.syncConfig = data;
+                // The album tree may already be on screen
+                self._applySyncConfig();
             }
         });
 
