@@ -203,6 +203,28 @@ def _safe_join(base, *parts):
     return result
 
 
+# Folders a download was refused in because the package user may not write
+# there: subfolders made by other programs, without the rights the target
+# folder gives (#34). The UI can apply the rights to them.
+NO_WRITE = "%d folder(s) below %s cannot be written by iCloud Sync"
+_no_write_lock = threading.Lock()
+_no_write_dirs = set()
+
+
+def _note_no_write(path):
+    with _no_write_lock:
+        _no_write_dirs.add(path)
+
+
+def _take_no_write(target_dir):
+    """The folders below target_dir noted in this run, forgotten afterwards."""
+    root = os.path.normpath(target_dir) + os.sep
+    with _no_write_lock:
+        found = {d for d in _no_write_dirs if d.startswith(root)}
+        _no_write_dirs.difference_update(found)
+    return found
+
+
 def _makedirs_safe(path, mode=0o755):
     """Create directories without following symlinks in intermediate components.
 
@@ -467,7 +489,12 @@ def _download_file(url, dest_path, root, session=None, mtime=None):
     """
     dest_dir = os.path.dirname(dest_path)
     path_guard.check_parent(root, dest_path)
-    _makedirs_safe(dest_dir)
+    try:
+        _makedirs_safe(dest_dir)
+    except PermissionError as e:
+        _note_no_write(dest_dir)
+        LOGGER.error("Download failed for %s: %s", dest_path, e)
+        return False
     # Readable for File Station — without dropping the share's ACL
     fs_mode.ensure_readable(dest_dir, folder=True)
     tmp_path = dest_path + ".part"
@@ -520,6 +547,9 @@ def _download_file(url, dest_path, root, session=None, mtime=None):
                 os.remove(tmp_path)
             except OSError:
                 pass
+            if isinstance(e, PermissionError):
+                _note_no_write(dest_dir)  # trying again does not help
+                break
             time.sleep(1 + attempt * 2)
     LOGGER.error("Download failed for %s after retries: %s", dest_path, last_err)
     return False
@@ -1375,6 +1405,10 @@ def _run_sync_locked(account_id):
             if _unplanned_albums(photos_svc, sync_config, plan):
                 progress.sidecars.incomplete = True
             progress.sidecars.write(progress)
+        no_write = _take_no_write(target_dir)
+        if no_write:
+            LOGGER.warning("Not writable for iCloud Sync: %s", ", ".join(sorted(no_write)[:20]))
+            progress.warnings = (progress.warnings or []) + [NO_WRITE % (len(no_write), target_dir)]
         if sync_config.get("save_space") and not should_stop(account_id) and not progress.error:
             progress.current_album = space_saver.PROGRESS
             progress.save()

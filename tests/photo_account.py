@@ -109,6 +109,7 @@ class Svc:
 
 
 SYNC_CONFIG = cm.get_sync_config  # run() replaces it
+DOWNLOAD = se._download_file  # so does it
 
 
 class Box:

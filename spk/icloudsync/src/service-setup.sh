@@ -123,28 +123,14 @@ service_postinst() {
         if [ "$DSM_LANG" = "ger" ]; then
             cat >> "$SYNOPKG_TEMP_LOGFILE" <<MSGEOF
 <br><p style="color:blue"><big><b>Installation erfolgreich!</b></big></p>
-<br><p>Fotos werden standardmäßig in den Ordner <b>${_vol}/iCloudPhotos</b> synchronisiert, der automatisch eingerichtet wurde.</p>
-<br><p style="color:blue"><b>Eigenen Zielordner verwenden?</b></p>
-<p>Wenn du einen anderen Shared Folder als Ziel verwenden möchtest, musst du dem Paket-Benutzer Schreibzugriff gewähren:</p><br>
-<p>1. Öffne <b>Systemsteuerung</b> und wähle <b>Gemeinsamer Ordner</b></p>
-<p>2. Wähle den gewünschten Ordner und klicke auf <b>Bearbeiten</b></p>
-<p>3. Klicke auf den Reiter <b>Berechtigungen</b></p>
-<p>4. <span style="color:red"><b>Wichtig:</b></span> Ändere das Dropdown von <b>Lokale Benutzer</b> auf <b>Systeminterner Benutzer</b></p>
-<p>5. Aktiviere die <b>Lesen/Schreiben</b>-Checkbox für den Benutzer <b>sc-icloudsync</b></p>
-<p>6. Klicke auf <b>Speichern</b></p>
+<br><p>Fotos und iCloud Drive werden standardmäßig in deinem Home-Ordner gespeichert (<b>home/iCloud</b>). In der App kannst du jeden anderen Ordner wählen, iCloud Sync gibt sich dort selbst die nötigen Rechte.</p>
+<p>Ohne Home-Ordner nutzt die App den freigegebenen Ordner <b>iCloudPhotos</b>. Er wird erst beim ersten Sync angelegt.</p>
 MSGEOF
         else
             cat >> "$SYNOPKG_TEMP_LOGFILE" <<MSGEOF
 <br><p style="color:blue"><big><b>Installation successful!</b></big></p>
-<br><p>Photos will be synced to <b>${_vol}/iCloudPhotos</b> by default, which has been set up automatically.</p>
-<br><p style="color:blue"><b>Want to use a custom target folder?</b></p>
-<p>If you want to sync to a different shared folder, you need to grant write access to the package user:</p><br>
-<p>1. Open <b>Control Panel</b> and select <b>Shared Folder</b></p>
-<p>2. Select the target share and click <b>Edit</b></p>
-<p>3. Click the <b>Permissions</b> tab</p>
-<p>4. <span style="color:red"><b>Important:</b></span> Change the dropdown from <b>Local Users</b> to <b>System internal user</b></p>
-<p>5. Check the <b>Read/Write</b> checkbox for the <b>sc-icloudsync</b> user</p>
-<p>6. Click <b>Save</b></p>
+<br><p>Photos and iCloud Drive are saved in your home folder by default (<b>home/iCloud</b>). You can choose any other folder in the app, iCloud Sync gives itself the rights it needs there.</p>
+<p>Without a home folder, the app uses the shared folder <b>iCloudPhotos</b>. It is only created at the first sync.</p>
 MSGEOF
         fi
     fi

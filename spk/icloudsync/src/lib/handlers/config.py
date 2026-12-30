@@ -90,6 +90,15 @@ def _validate_path(params):
 
     from sync_engine import _writable, _get_mount_info
 
+    # The default shared folder is only created when a sync is started with
+    # it (#41): the UI does that with an administrator's session
+    import re
+    missing = re.match(r"^(/volume\d+)/([^/]+)$", os.path.normpath(resolved or ""))
+    if (missing and os.path.normpath(resolved) == os.path.normpath(config_manager.DEFAULT_TARGET_DIR)
+            and os.path.isdir(missing.group(1)) and not os.path.lexists(resolved)):
+        return {"success": True, "data": {"writable": False, "share": missing.group(2),
+                                          "create_share": {"name": missing.group(2), "volume": missing.group(1)}}}
+
     # The package writes as its own user: the folder must be one the
     # requesting DSM user may write to themselves
     import users
@@ -117,17 +126,17 @@ def _validate_path(params):
     if not writable and fstype:
         no_acl = fstype.lower() in ("vfat", "exfat", "ntfs", "fuseblk", "msdos")
         result["no_acl_fs"] = no_acl
-    if not writable:
-        # The UI gives iCloudSync access to just this folder (created first
-        # if needed) with the user's own session: SYNO.Core.ACL needs the
-        # real path, File Station's path and the package user's id
-        import pwd
-        result["real_path"] = os.path.normpath(resolved)
-        result["fs_path"] = users._filestation_path(result["real_path"], users.current())
-        try:
-            result["pkg_uid"] = pwd.getpwnam("iCloudSync").pw_uid
-        except KeyError:
-            result["pkg_uid"] = None
+    # Also when writable: folders inside it may not be (#34). The UI gives
+    # iCloudSync access to just this folder (created first if needed) with
+    # the user's own session: SYNO.Core.ACL needs the real path, File
+    # Station's path and the package user's id
+    import pwd
+    result["real_path"] = os.path.normpath(resolved)
+    result["fs_path"] = users._filestation_path(result["real_path"], users.current())
+    try:
+        result["pkg_uid"] = pwd.getpwnam("iCloudSync").pw_uid
+    except KeyError:
+        result["pkg_uid"] = None
 
     return {"success": True, "data": result}
 
