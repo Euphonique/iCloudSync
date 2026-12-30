@@ -2257,7 +2257,9 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
 
             download_url = photo.original_url
             if not download_url:
-                LOGGER.warning("No download URL for %s", photo.filename)
+                taken = time.strftime("%Y-%m-%d", time.gmtime(photo.created / 1000)) if photo.created else "unknown"
+                LOGGER.warning("No download URL for %s (record %s, taken %s)",
+                               photo.filename or "(no name)", photo.id, taken)
                 progress.failed_photos += 1
                 progress.save_throttled()
                 continue
