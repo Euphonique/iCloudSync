@@ -13,6 +13,14 @@ import messages
 import notifier
 import photo_space
 
+def make_foreign(folder):
+    """Files of the same names, but not the photos: other sizes."""
+    for d, _, names in os.walk(folder):
+        for n in names:
+            with open(os.path.join(d, n), "wb") as f:
+                f.write(b"x")
+
+
 
 class SpaceTest(unittest.TestCase):
     def during(s, b):
@@ -70,6 +78,7 @@ class SpaceTest(unittest.TestCase):
         b = Box(Svc(Album("All Photos", lib(50))))
         b.run()
         sm.clear_all(b.id)
+        make_foreign(b.dir)
         os.remove(photo_space._state_path(b.id))
         b.run()
         b.free = 0

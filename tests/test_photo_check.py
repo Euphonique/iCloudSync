@@ -14,6 +14,14 @@ from photo_account import MB, Album, Box, Svc, cm, lib, photo, se, sm
 import messages
 import photo_check as pc
 
+def make_foreign(folder):
+    """Files of the same names, but not the photos: other sizes."""
+    for d, _, names in os.walk(folder):
+        for n in names:
+            with open(os.path.join(d, n), "wb") as f:
+                f.write(b"x")
+
+
 
 keys = lambda p: [messages.classify(w) for w in p.warnings]
 
@@ -82,6 +90,7 @@ class CompletenessTest(unittest.TestCase):
         b = Box(Svc(Album("All Photos", lib(20))))
         b.run()
         sm.clear_all(b.id)
+        make_foreign(b.dir)
         s.assertEqual(keys(b.run()), [("name_taken_foreign", ["20", "All Photos"])])
 
     def test_files(s):

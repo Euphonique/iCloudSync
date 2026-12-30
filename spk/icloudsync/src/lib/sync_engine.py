@@ -10,6 +10,7 @@ import errno
 import fcntl
 import logging
 import os
+import stat
 import time
 import json
 import threading
@@ -1849,6 +1850,29 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
     # files the sync did not create (#14; from Netzwerkfreunde/iCloudSync).
     file_owners = {}
     foreign_skips = [0]
+    adopted = [0]
+
+    def _adopt(path, asset):
+        """A file not in the sync database has the name and size of the
+        original in iCloud: record it instead of skipping it on every sync.
+        After a lost or reset database, or files of iCloud Photo Sync whose
+        records were missing, it would otherwise never be ours again (#52).
+        Name and size are no proof of the same content, but the file is not
+        changed, and Overwrite still replaces it."""
+        try:
+            st = os.lstat(path)
+        except OSError:
+            return False
+        if not (stat.S_ISREG(st.st_mode) and asset.size and st.st_size == asset.size
+                and path_guard.inside(target_dir, path)):
+            return False
+        if not sync_manifest.mark_synced(account_id, asset.manifest_id, album_name,
+                                         os.path.basename(path), path, checksum=asset.checksum,
+                                         size=asset.size, created=asset.created):
+            return False
+        LOGGER.info("Recorded an existing file with the same name and size: %s", path)
+        adopted[0] += 1
+        return True
 
     def _own_file(path, record_id):
         for suffix in (sync_manifest.LIVE_SUFFIX, sync_manifest.EDITED_SUFFIX, sync_manifest.PAIR_SUFFIX):
@@ -1949,7 +1973,8 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                 # the still's conflict resolution counts as ours).
                 if (not ours and vpath not in synced_this_run
                         and _name_taken(vpath, dir_cache)):
-                    LOGGER.info("Live Photo video skipped, name taken: %s", vpath)
+                    if not _adopt(vpath, vid):
+                        LOGGER.info("Live Photo video skipped, name taken: %s", vpath)
                     return
                 synced_this_run.add(vpath)
                 _remember_name(vpath, dir_cache)
@@ -2040,6 +2065,9 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
             extra_exts = (".jpg",) if converts else ()
             with synced_lock:
                 path = _extra_path(extra, image_path, known, suffix, extra_exts)
+                if path is None and not converts and _adopt(
+                        os.path.splitext(image_path)[0] + suffix + os.path.splitext(extra.filename)[1], extra):
+                    return
                 if path is None:
                     LOGGER.info("%s of %s not saved, a file iCloud Sync did not create has its name",
                                 "Edited version" if suffix else "Second file", image_path)
@@ -2147,6 +2175,7 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                         and heic_converter.is_heic(photo.filename)
                         and heic_converter.can_convert())
 
+            is_adopted = False
             if redownload_path:
                 dest_path = redownload_path
                 final_path = redownload_path
@@ -2197,7 +2226,10 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                     final_path = _resolve_conflict(dest_path, config,
                                                    synced_this_run, dir_cache,
                                                    extra_exts)
-                    if final_path is None:
+                    is_adopted = final_path is None and not converts and _adopt(dest_path, photo)
+                    if is_adopted:
+                        _own_file(dest_path, photo.id)
+                    elif final_path is None:
                         LOGGER.info("Not saved, a file iCloud Sync did not create has this name: %s", dest_path)
                         foreign_skips[0] += 1
                         if listed is not None:
@@ -2209,10 +2241,15 @@ def _sync_album(account_id, photos_svc, album_name, target_dir, sync_config, pro
                     # pick the same name and race us to the file. Was dest_path
                     # before — that was wrong: rename-resolved final_path is
                     # what actually gets written.
-                    for out in _output_paths(final_path, extra_exts):
+                    for out in _output_paths(final_path, extra_exts) if final_path else ():
                         synced_this_run.add(out)
                         _remember_name(out, dir_cache)
                         _own_file(out, photo.id)
+                if is_adopted:  # outside the lock, the companions take it
+                    progress.skipped_photos += 1
+                    progress.save_throttled()
+                    _queue_companions(photo, dest_path)
+                    continue
 
             if sync_config.get("albums", {}).get("deduplicate_hardlinks", True) and not redownload_path:
                 existing = sync_manifest.find_any_synced_path(account_id, photo.id)
