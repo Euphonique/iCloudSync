@@ -11,6 +11,8 @@ import os
 import re
 import urllib.parse
 
+from urllib3.util import parse_url
+
 from pyicloud_ipd.exceptions import PyiCloudAPIResponseException
 from pyicloud_ipd.services.photos import PhotoAlbum, PhotoAsset, _decode_b64_name
 
@@ -34,9 +36,22 @@ _EXTENSIONS = {
 def _apple_url(url):
     """The address an album is read from, as Apple's list gives it. The
     signed-in session goes there, so only to Apple over HTTPS."""
-    parsed = urllib.parse.urlsplit(url or "")
-    host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or not (host == "icloud.com" or host.endswith(".icloud.com")):
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        host = (parsed.hostname or "").lower()
+        # requests finds the host with urllib3, which reads some addresses
+        # differently ("https://other\.icloud.com"): both have to see the
+        # same one, and nothing the two could disagree about is let in
+        ok = (parsed.scheme == "https"
+              and not re.search(r"[\\\s\x00-\x1f\x7f]", url)
+              and "@" not in parsed.netloc
+              and parsed.port in (None, 443)
+              and (parse_url(url).host or "").lower() == host
+              # China accounts have their data below icloud.com.cn
+              and any(host == d or host.endswith("." + d) for d in ("icloud.com", "icloud.com.cn")))
+    except Exception:  # not an address at all
+        host, ok = "", False
+    if not ok:
         raise PyiCloudAPIResponseException("Shared album at an unexpected address: %s" % host)
     return url
 
