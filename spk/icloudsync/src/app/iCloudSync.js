@@ -3729,7 +3729,7 @@ Ext.define("SYNO.SDS.iCloudSync.SyncSettings", {
 
         var self = this;
         var accountId = this.currentAccountId;
-        var sendConfig = function (targetAction) {
+        var sendConfig = function (targetAction, onStored) {
             var params = {
                 action: "set",
                 account_id: accountId,
@@ -3739,6 +3739,7 @@ Ext.define("SYNO.SDS.iCloudSync.SyncSettings", {
             if (targetAction) params.target_action = targetAction;
 
             self.appWin.apiRequest("config", params, function (success, data, errMsg, errObj) {
+                if (success && onStored) onStored();
                 if (success && onSaved) onSaved();
                 if (!success) {
                     // Backend signals that target_dir changed and there's
@@ -3756,18 +3757,20 @@ Ext.define("SYNO.SDS.iCloudSync.SyncSettings", {
                             SYNO.SDS.iCloudSync._T("settings:dialog_change_target_dir"), msg, function (choice) {
                                 if (choice === "cancel") return;
                                 if (choice === "move") {
-                                    // Save first with target_action=move, then launch move_runner
-                                    sendConfig("move");
-                                    self.appWin.apiRequest("move", {
-                                        action: "start",
-                                        account_id: accountId,
-                                        old_dir: oldDir,
-                                        new_dir: newDir
-                                    }, function (ok, d, em) {
-                                        if (!ok) {
-                                            SYNO.SDS.iCloudSync._showMsg(
-                                                SYNO.SDS.iCloudSync._T("overview:status_error"), Ext.util.Format.htmlEncode(em || SYNO.SDS.iCloudSync._T("settings:error_move_not_started")), "error");
-                                        }
+                                    // The server moves to the saved target folder, so the
+                                    // move must not start before the new one is saved
+                                    sendConfig("move", function () {
+                                        self.appWin.apiRequest("move", {
+                                            action: "start",
+                                            account_id: accountId,
+                                            old_dir: oldDir,
+                                            new_dir: newDir
+                                        }, function (ok, d, em) {
+                                            if (!ok) {
+                                                SYNO.SDS.iCloudSync._showMsg(
+                                                    SYNO.SDS.iCloudSync._T("overview:status_error"), Ext.util.Format.htmlEncode(em || SYNO.SDS.iCloudSync._T("settings:error_move_not_started")), "error");
+                                            }
+                                        });
                                     });
                                 } else if (choice === "clear") {
                                     sendConfig("clear");
