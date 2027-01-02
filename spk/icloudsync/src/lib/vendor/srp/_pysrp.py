@@ -238,7 +238,7 @@ def calculate_M( hash_class, N, g, I, s, A, B, K ):
     h = hash_class()
     h.update( HNxorg( hash_class, N, g ) )
     h.update( hash_class(I).digest() )
-    h.update( long_to_bytes(s) )
+    h.update( s )
     h.update( long_to_bytes(A) )
     h.update( long_to_bytes(B) )
     h.update( K )
@@ -262,7 +262,7 @@ class Verifier (object):
             raise ValueError("Both n_hex and g_hex are required when ng_type = NG_CUSTOM")
         if bytes_b and len(bytes_b) != 32:
             raise ValueError("32 bytes required for bytes_b")
-        self.s = bytes_to_long(bytes_s)
+        self.s = bytes_s  # kept as bytes: a number would lose leading zeros
         self.v = bytes_to_long(bytes_v)
         self.I = username
         self.K = None
@@ -313,7 +313,7 @@ class Verifier (object):
         if self.safety_failed:
             return None,None
         else:
-            return (long_to_bytes(self.s), long_to_bytes(self.B))
+            return (self.s, long_to_bytes(self.B))
 
     # returns H_AMK on success, None on failure
     def verify_session(self, user_M, bytes_A=None):
@@ -402,7 +402,7 @@ class User (object):
     # Returns M or None if SRP-6a safety check is violated
     def process_challenge(self, bytes_s, bytes_B):
 
-        self.s = bytes_to_long( bytes_s )
+        self.s = bytes_s  # kept as bytes: a number would lose leading zeros
         self.B = bytes_to_long( bytes_B )
 
         N = self.N
