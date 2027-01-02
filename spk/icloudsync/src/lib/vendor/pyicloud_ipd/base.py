@@ -15,7 +15,9 @@ from re import match
 from tempfile import gettempdir
 from uuid import uuid1
 
-import srp
+# Not the default srp._ctsrp: it drops leading zero bytes of the salt, and
+# Apple then refuses the right password (-20101, #66)
+import srp._pysrp as srp
 
 from pyicloud_ipd.exceptions import (
     PyiCloudAPIResponseException,
